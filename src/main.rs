@@ -147,7 +147,18 @@ fn server_mode() {
         .and_then(|p| p.parse().ok())
         .unwrap_or(8080);
     let addr = format!("127.0.0.1:{port}");
-    let server = Server::http(&addr).unwrap_or_else(|e| panic!("could not bind {addr}: {e}"));
+    let server = match Server::http(&addr) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "could not bind {addr}: {e}\n\
+                 Is another NeelSearchEngine already running on port {port}?\n\
+                 Find it with:  pgrep -af neel-search    (stop it with: kill <pid>)\n\
+                 Or start this one on a free port:  PORT=<port> neel-search"
+            );
+            std::process::exit(1);
+        }
+    };
 
     println!("⚡ NeelSearchEngine listening on http://{addr}");
     println!(

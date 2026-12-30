@@ -778,3 +778,20 @@ requests arrive, the system goes to sleep. "And now make the changes."
   errors []. Termux upgrade path given: `pip install --upgrade NeelSearchEngine`
   (sdist native rebuild) or `git pull && pip install . --force-reinstall` from
   ~/SearchEngine.
+- [repo] (~14:40) Fixed the server bind panic (src/main.rs server_mode): a
+  port conflict used to `panic!("could not bind ...")` (exit 101) — which
+  confused the Termux upgrade when a stale 0.2.4 engine still held :8080.
+  Now prints an actionable error (is another instance running? pgrep/kill
+  hint; PORT=<port> alternative) and exits 1. Verified: cargo fmt ✓, 41 tests
+  ✓, release build ✓; live bind-conflict test → friendly message + exit 1;
+  PORT=8099 binds fine; local :8080 server restarted → /health 0.2.5.
+- [phone] Termux upgrade diagnostics (user-reported): 0.2.5 installed cleanly
+  (sdist → native `android_24_arm64_v8a` build, 2.84 MB wheel;
+  neel-search/neel-multishard --version → 0.2.5). Two environment issues,
+  not package bugs: (1) stale 0.2.4 engine holding :8080 → new server could
+  not bind (motivated the bind fix above); (2) running the MultiShard test
+  from ~/SearchEngine let the stale repo checkout shadow the installed
+  package (cwd first on sys.path → repo MultiShard.py / old repo target
+  binary → merge output without `shard_counts` → KeyError). Fix communicated:
+  kill the stale server, `git pull` the checkout, and run the test from home
+  so the installed 0.2.5 package wins.
