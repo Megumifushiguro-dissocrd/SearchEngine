@@ -265,6 +265,18 @@ succeeded — "unlimited" describes the engine's own lack of artificial caps, no
 a guarantee that external providers will serve unlimited requests. The engine
 also does not paginate: it merges each provider's current first page of results.
 
-## License
+## Test
 
-MIT
+In test we have found some insane thing when we did 10 shards = 100 web:
+
+*CPU: 3.9%*
+*Ram: 23MB*
+*Error: 0*
+*Empty: 0*
+*Fetched: 100*
+*JSON: 2MB*
+
+The whole installation takes: under *~1MB storage*
+Takes only *1 minute* to compiling and building
+
+
