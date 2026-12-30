@@ -10,6 +10,7 @@ include download.md
 include afk_config.json
 include example_ondevice_llm.py
 include neelsearch.py
+include KittenBridge.py
 include MultiShard.py
 include SearchEngine.py
 include neel_afk.py

@@ -24,8 +24,12 @@
   sleep and wake on demand).
 - **AFK daemon**: idle → sleeps (engine pinned to the best CPU core),
   activity → wakes and restores. `Afk_time` = idle seconds before sleep.
+- **KittenBridge**: `api/LLM → KittenBridge → NeelSearchEngine` — wires any
+  LLM (on-device via Ollama/llama.cpp, or a cloud API) to grounded search
+  answers with citations; also runs as a small HTTP API (`POST /bridge`).
 - Installs via pip → console commands: `neel-search`, `neel-multishard`,
-  `neel-afk`.
+  `neel-afk`; Python modules: `neelsearch`, `KittenBridge`, `SearchEngine`,
+  `MultiShard`, `neel_afk`.
 
 ## 2. Install (pick one)
 
@@ -76,6 +80,16 @@ NeelSearchEngine, you MUST:
 - **R6 — Runnable shape:** generated scripts end with an
   `if __name__ == "__main__":` demo and print what they got (counts,
   providers, timings), so the user can verify with real output.
+- **R7 — LLM wiring goes through KittenBridge:** if generated code lets an
+  LLM answer from engine results (on-device or API), use
+  `from KittenBridge import KittenBridge` with `bridge.ask(...)` or the
+  `POST /bridge` HTTP API — never hand-roll an LLM call that bypasses the
+  bridge's grounding (the bridge only ever sends REAL engine results to the
+  model, numbered, and demands citations).
+- **R8 — LLM honesty:** the LLM prompt must restrict the model to the
+  provided results ("answer ONLY from the numbered results, cite [n]");
+  surface `answer: null` + `error` when no LLM is configured or the call
+  fails — never present a model's guesses as searched facts.
 
 ## 4. API reference (the ONLY allowed surface)
 
@@ -149,6 +163,40 @@ neel-afk --config C [--status | --init-config P | --force | --once | --benchmark
 | `GET /download.md` | **this guide** |
 | `GET /search?q=...` | HTML UI |
 
+### 4.5 `KittenBridge` — LLM ⇄ engine bridge (device or API)
+
+```python
+from KittenBridge import KittenBridge
+
+bridge = KittenBridge(llm="none")                    # search-only
+r = bridge.ask("who is neel madanlal", limit=5)      # + device/api answer
+```
+
+Flow: `api/LLM =====> KittenBridge =====> NeelSearchEngine (Rust)`.
+
+LLM modes (`llm=` param or `KITTEN_LLM` env):
+- `"none"` — search-only: real results + citations, `answer: null`
+- `"device"` — on-device LLM, OpenAI-compatible endpoint (Ollama default
+  `http://127.0.0.1:11434/v1/chat/completions`; also llama.cpp/LM Studio).
+  Env: `KITTEN_DEVICE_LLM_URL`, `KITTEN_DEVICE_MODEL` (default `llama3.2`).
+  No API key needed.
+- `"api"` — cloud OpenAI-compatible API. Env: `OPENAI_API_KEY` (**required**,
+  honest error if missing), `OPENAI_BASE_URL` (default
+  `https://api.openai.com/v1`), `KITTEN_API_MODEL`/`OPENAI_MODEL`
+  (default `gpt-4o-mini`).
+
+Methods: `.ask(question, llm=None, limit=5, deep=0)` → `{ok, question, llm,
+answer, llm_model, citations[{n,title,url,engine,snippet}], search{count,
+providers}, elapsed_s, error}` (engine failures raise RuntimeError — wrapper
+contract; LLM failures return `answer: null` + honest `error`). `.search()`
+/ `.page()` passthroughs. `.handle_request(dict)` — API entry, never raises
+on bad input.
+
+HTTP API: `python3 KittenBridge.py --serve [--port 8090]` (binds
+127.0.0.1) → `POST /bridge {"query","llm","limit","deep"}` + `GET /health`
++ `GET /` (info). One-shot CLI:
+`python3 KittenBridge.py --ask "..." [--llm none|device|api] [--limit N] [--deep N]`.
+
 ## 5. Rust core map (for "make it faster / more complex" requests)
 
 | File | What lives there |
@@ -159,6 +207,7 @@ neel-afk --config C [--status | --init-config P | --force | --once | --benchmark
 | `src/lib.rs` | in-memory cache, `ask`/`ask_deep`/`page` bindings |
 | `src/main.rs` | CLI + HTTP server |
 | `neelsearch.py` / `MultiShard.py` / `SearchEngine.py` | thin Python shims (subprocess → native binary) |
+| `KittenBridge.py` | thin Python bridge: device/api LLM ⇄ engine orchestration + `POST /bridge` HTTP API — all search stays in Rust (rule R4) |
 
 Rule R4 in practice: a new speed feature = a new Rust module/function with
 unit tests, exposed via CLI flag or a thin wrapper method. Do NOT implement
@@ -233,6 +282,34 @@ print(api_search("rust programming")["count"])
 # This guide is downloadable at: GET /download.md
 ```
 
+### T6 — LLM answers from live search (KittenBridge, device or API)
+
+```python
+from KittenBridge import KittenBridge
+
+bridge = KittenBridge(llm="device")   # on-device LLM (Ollama default);
+                                      # "api" for cloud, "none" = search-only
+r = bridge.ask("who is neel madanlal")
+print("answer:", r["answer"])
+for c in r["citations"]:
+    print(f'[{c["n"]}] {c["title"]} — {c["url"]}')
+```
+
+### T7 — KittenBridge HTTP API (api ==== > KittenBridge)
+
+```python
+import json, subprocess, time, urllib.request
+
+subprocess.Popen(["python3", "KittenBridge.py", "--serve", "--port", "8090"])
+time.sleep(1)
+req = urllib.request.Request(
+    "http://127.0.0.1:8090/bridge",
+    data=json.dumps({"query": "rust release", "llm": "none"}).encode(),
+    headers={"Content-Type": "application/json"},
+)
+print(json.load(urllib.request.urlopen(req, timeout=60)))
+```
+
 ## 7. Self-check BEFORE answering (AI must verify its own output)
 
 - [ ] Snippet contains `from neelsearch import NeelSearchEngine` (R1)
@@ -241,6 +318,8 @@ print(api_search("rust programming")["count"])
 - [ ] Performance work points at the Rust core, section 5 (R4)
 - [ ] `try/except RuntimeError` around engine calls (R5)
 - [ ] `if __name__ == "__main__":` demo prints real verifiable output (R6)
+- [ ] LLM-augmented code routes through KittenBridge (R7) and keeps the
+      answer-ONLY-from-results + citations rule (R8)
 
 *NeelSearchEngine — MIT licensed. Report upstream provider errors honestly;
 the engine never invents results, and neither should your code.*

@@ -945,3 +945,56 @@ paths in Rust for speed.
   Python `.turbo()` wrapper → 2 queries, top hit https://releases.rs/ ✓.
 - Note: turbo + download.md are unreleased — they ship with the next
   version bump (0.2.7) on the user's go-ahead. Committed + pushed.
+
+## Session 15 — KittenBridge: api/LLM ⇄ NeelSearchEngine bridge (2026-12-30, ~18:10–19:00)
+
+User request: add an import called `import KittenBridge` whose main thing is
+connecting `api =====> KittenBridge =====> NeelSearchEngine`, usable for LLMs
+running on device or via API; add rules for it and update download.md.
+
+- [repo] New `KittenBridge.py` (~380 lines, stdlib-only — all search stays
+  in the Rust engine; the bridge is thin orchestration):
+  - `KittenBridge(engine=None, llm="none", device_url, device_model,
+    api_base, timeout)`; `.ask(question, llm=None, limit=5, deep=0)` →
+    {ok, question, llm, answer, llm_model, citations[{n,title,url,engine,
+    snippet}], search{count,providers}, elapsed_s, error}; `.search()` /
+    `.page()` passthroughs; `.handle_request(dict)` API entry (never raises
+    on bad input).
+  - LLM modes: "none" (search-only, answer=null), "device" (on-device
+    OpenAI-compatible — Ollama default
+    http://127.0.0.1:11434/v1/chat/completions; env KITTEN_DEVICE_LLM_URL /
+    KITTEN_DEVICE_MODEL, no key), "api" (cloud OpenAI-compatible —
+    OPENAI_API_KEY required with an honest error when missing,
+    OPENAI_BASE_URL, KITTEN_API_MODEL/OPENAI_MODEL).
+  - Grounding: system prompt + numbered results + "answer ONLY from the
+    provided results, cite [n]"; LLM failure → answer null + honest error;
+    engine failure → RuntimeError (wrapper contract) or the error field via
+    handle_request. Nothing fabricated, ever.
+  - HTTP API: `python3 KittenBridge.py --serve [--port 8090]` (127.0.0.1
+    bind) → POST /bridge {"query","llm","limit","deep"}, GET /health,
+    GET / info, CORS; one-shot CLI `--ask "..." [--llm none|device|api]`.
+- [repo] Packaging: py-modules += KittenBridge (pip users get
+  `import KittenBridge`); MANIFEST.in include; CI test job now runs
+  test_kittenbridge too.
+- [repo] `test_kittenbridge.py`: 9 tests (fake engine + mocked LLM + real
+  local HTTP server on an ephemeral port): citations only from real
+  results, device-prompt grounding (URLs + "ONLY from" present),
+  LLM-failure honesty, missing-key honesty, limit/deep clamping,
+  engine-failure propagation, request validation, /bridge + /health over
+  HTTP. Full suite: **43 OK** (31 + 3 turbo + 9 kittenbridge).
+- [repo] download.md updated: section 1 (KittenBridge bullet + module list),
+  NEW RULES **R7** (LLM wiring must route through KittenBridge — never
+  hand-roll an ungrounded LLM call) + **R8** (LLM answers ONLY from
+  provided results, cite [n], honest null+error), section 4.5 full API
+  reference (modes/env/methods/HTTP/CLI), Rust-core map row, templates
+  T6 (device/api ask) + T7 (HTTP API client), 2 new self-check items.
+- [phone] Live verification: `import KittenBridge` ✓; one-shot
+  `--ask "who is neel madanlal" --llm none` → ok, 3 real citations
+  (Neel Nanda / NEEL BUILDERS / MahaRERA), 0.94s; HTTP server on 8090:
+  /health ok, GET / flow info, POST /bridge → ok with 3 real citations ✓
+  (the literal api→bridge→engine path); device path proven with a mock
+  OpenAI-compatible endpoint (no real on-device model installed here):
+  llm=device → grounded answer + 3 citations, 1.22s ✓. Demo server
+  stopped afterwards (start anytime with --serve).
+- Note: KittenBridge is unreleased — ships with the next version bump
+  (0.2.7) on the user's go-ahead, together with turbo + download.md.

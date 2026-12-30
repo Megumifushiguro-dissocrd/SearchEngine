@@ -46,6 +46,6 @@ neel-multishard = "MultiShard:cli"
 neel-afk = "neel_afk:main"
 
 [tool.setuptools]
-py-modules = ["neelsearch", "SearchEngine", "MultiShard", "neel_afk"]
+py-modules = ["neelsearch", "SearchEngine", "MultiShard", "neel_afk", "KittenBridge"]
 packages = ["neel_search_bin"]
 include-package-data = true

@@ -53,7 +53,7 @@ jobs:
       - name: Build release binaries (needed by Python shim tests)
         run: cargo build --release --locked
       - name: Python tests
-        run: python3 -m unittest -v test_neel_afk test_multishard test_turbo
+        run: python3 -m unittest -v test_neel_afk test_multishard test_turbo test_kittenbridge
 
   build:
     name: Build (${{ matrix.platform }})
