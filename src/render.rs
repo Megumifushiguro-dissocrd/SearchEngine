@@ -1,0 +1,155 @@
+//! HTML rendering for the web UI. Everything is escaped; CSS is inlined
+//! so the binary has zero static assets.
+
+use ai_search::search::SearchResult;
+use ai_search::util::escape_html;
+
+const CSS: &str = r#"
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#0e1015;color:#e8e9ed;min-height:100vh}
+.wrap{max-width:760px;margin:0 auto;padding:24px 16px}
+.hero{text-align:center;padding-top:16vh}
+h1.logo{font-size:44px;background:linear-gradient(90deg,#8f7bff,#4cc3ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.tag{color:#9aa0ae;margin:10px 0 28px}
+form.search{display:flex;gap:8px}
+input[type=text]{flex:1;padding:14px 16px;border-radius:12px;border:1px solid #2a2f3d;background:#171a22;color:#fff;font-size:16px;outline:none}
+input[type=text]:focus{border-color:#7c5cff}
+button{padding:14px 22px;border-radius:12px;border:none;background:linear-gradient(90deg,#7c5cff,#4cc3ff);color:#fff;font-size:16px;font-weight:600;cursor:pointer}
+.bar{display:flex;gap:8px;margin-bottom:22px;align-items:center}
+.bar input[type=text]{padding:10px 14px;font-size:15px}
+.bar button{padding:10px 16px;font-size:15px}
+.brand{font-weight:700;color:#8f7bff;text-decoration:none;white-space:nowrap}
+.ai{background:linear-gradient(135deg,rgba(124,92,255,.12),rgba(76,195,255,.08));border:1px solid rgba(124,92,255,.4);border-radius:14px;padding:18px;margin-bottom:26px}
+.ai .label{font-size:12px;letter-spacing:.4px;text-transform:uppercase;color:#a795ff;margin-bottom:8px}
+.ai .text{line-height:1.65;color:#dfe2ea}
+.err{background:rgba(255,90,90,.08);border:1px solid rgba(255,90,90,.35);color:#ff9d9d;padding:14px 16px;border-radius:12px;margin-bottom:22px}
+.meta{color:#6b7280;font-size:13px;margin:6px 0 18px}
+.result{margin-bottom:22px}
+.result .num{color:#565d6b;font-size:13px;margin-right:6px}
+.result .title{color:#8ab4ff;font-size:18px;text-decoration:none;font-weight:600}
+.result .title:hover{text-decoration:underline}
+.result .url{color:#6fcf8f;font-size:13px;margin:2px 0;word-break:break-all}
+.result .snippet{color:#aab0bd;font-size:14.5px;line-height:1.5}
+footer{color:#565d6b;font-size:12.5px;text-align:center;margin-top:40px}
+.badge{display:inline-block;font-size:12px;color:#7ee2a8;border:1px solid rgba(126,226,168,.4);padding:3px 10px;border-radius:999px;margin-top:18px}
+"#;
+
+fn page(title: &str, body: &str) -> String {
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>{CSS}</style>
+</head>
+<body>
+{body}
+</body>
+</html>"#
+    )
+}
+
+pub fn home_page(ai_on: bool) -> String {
+    let badge = if ai_on {
+        r#"<div class="badge">✨ AI answers enabled</div>"#
+    } else {
+        ""
+    };
+    let body = format!(
+        r#"
+<main class="wrap hero">
+  <h1 class="logo">✨ AI Search</h1>
+  <p class="tag">Scraper-powered answers &mdash; ask anything, get cited sources.</p>
+  <form class="search" action="/search" method="get">
+    <input name="q" type="text" placeholder="Ask me anything..." autofocus autocomplete="off">
+    <button type="submit">Search</button>
+  </form>
+  {badge}
+  <footer>Scraper engine &middot; DuckDuckGo + Bing fallback &middot; optional AI summarization</footer>
+</main>"#
+    );
+    page("AI Search", &body)
+}
+
+pub fn search_page(
+    query: &str,
+    results: &[SearchResult],
+    answer: Option<&(String, String)>,
+    error: Option<&str>,
+) -> String {
+    let q = escape_html(query);
+    let mut body = format!(
+        r#"
+<main class="wrap">
+  <form class="bar" action="/search" method="get">
+    <a class="brand" href="/">✨ AI Search</a>
+    <input name="q" type="text" value="{q}" autofocus autocomplete="off">
+    <button type="submit">Search</button>
+  </form>
+"#
+    );
+
+    if let Some(err) = error {
+        body.push_str(&format!(
+            r#"<div class="err">⚠️ {}</div>"#,
+            escape_html(err)
+        ));
+    }
+
+    if let Some((text, provider)) = answer {
+        let text = escape_html(text).replace('\n', "<br>");
+        body.push_str(&format!(
+            r#"
+  <section class="ai">
+    <div class="label">✨ AI answer &middot; {}</div>
+    <div class="text">{}</div>
+  </section>"#,
+            escape_html(provider),
+            text
+        ));
+    }
+
+    body.push_str(&format!(
+        r#"<div class="meta">{n} results for &ldquo;{q}&rdquo;</div>"#,
+        n = results.len()
+    ));
+
+    for (i, r) in results.iter().enumerate() {
+        let title = if r.title.is_empty() { &r.url } else { &r.title };
+        body.push_str(&format!(
+            r#"
+  <article class="result">
+    <div><span class="num">{}.</span><a class="title" href="{url}" target="_blank" rel="noopener">{title}</a></div>
+    <div class="url">{url}</div>
+    <div class="snippet">{snippet}</div>
+  </article>"#,
+            i + 1,
+            url = escape_html(&r.url),
+            title = escape_html(title),
+            snippet = escape_html(&r.snippet)
+        ));
+    }
+
+    body.push_str(
+        r#"
+  <footer>Scraped live &middot; no cookies, no tracking &middot; JSON API at /api/search?q=...</footer>
+</main>"#,
+    );
+
+    page(&format!("AI Search — {}", q), &body)
+}
+
+pub fn not_found() -> String {
+    let body = r#"
+<main class="wrap hero">
+  <h1 class="logo">404</h1>
+  <p class="tag">This page does not exist.</p>
+  <form class="search" action="/search" method="get">
+    <input name="q" type="text" placeholder="Ask me anything..." autofocus autocomplete="off">
+    <button type="submit">Search</button>
+  </form>
+</main>"#;
+    page("AI Search — Not Found", body)
+}
