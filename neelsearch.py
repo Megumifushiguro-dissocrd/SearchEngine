@@ -83,6 +83,34 @@ class NeelSearchEngine:
         """Return {"url", "title", "text", "truncated"} — readable page text."""
         return self._run("page", url)
 
+    def turbo(self, queries, threads: int = 4, limit: int = 5, top: int = 20) -> dict:
+        """Super-fast batch search — every hot path is in the Rust core.
+
+        Runs all queries in parallel across a Rust thread pool, dedupes
+        results globally, ranks URLs by how many queries surfaced them
+        (cross-query hits), and reports latency/throughput/provider stats.
+
+        queries: list[str] (max 500); threads clamped 1..=16; limit per
+        query (0 = unlimited); top = ranked-list size. Returns the
+        "neel-turbo/v1" report dict; raises RuntimeError with the honest
+        CLI stderr on failure (never fabricated data).
+        """
+        qs = [str(q) for q in queries]
+        if not qs:
+            raise ValueError("turbo needs at least one query")
+        args = [
+            self.binary,
+            "turbo",
+            "--threads", str(threads),
+            "--limit", str(limit),
+            "--top", str(top),
+            *qs,
+        ]
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout)
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.strip() or "turbo failed")
+        return json.loads(proc.stdout)
+
     def _run(self, mode: str, arg: str, deep: int = 0) -> dict:
         args = [self.binary, mode, arg]
         if mode == "search" and deep > 0:

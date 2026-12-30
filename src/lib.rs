@@ -19,6 +19,7 @@ pub mod ai;
 pub mod multishard;
 pub mod search;
 pub mod stats;
+pub mod turbo;
 pub mod util;
 
 use std::collections::{BTreeMap, HashMap};

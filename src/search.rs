@@ -668,7 +668,7 @@ pub fn suggest(agent: &ureq::Agent, query: &str) -> Vec<String> {
 
 /// Normalized URL key for deduplication: lowercase scheme/host, strip
 /// `www.`, fragment and trailing path slash; path case and query are preserved.
-fn dedupe_key(url: &str) -> String {
+pub fn dedupe_key(url: &str) -> String {
     let no_fragment = url.split('#').next().unwrap_or(url);
     let Some(pos) = no_fragment.find("://") else {
         return no_fragment.trim_end_matches('/').to_ascii_lowercase();

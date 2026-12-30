@@ -895,3 +895,53 @@ failed-wheel-build-for-install".
   setup.py from the PUBLISHED sdist: contains _cargo_missing_message with
   the Termux `pkg install -y rust` guidance and the rustup branch — so the
   second phone's next failed install self-explains. Committed + pushed.
+
+## Session 14 — turbo super-fast engine + download.md AI guide (2026-12-30, ~17:20–18:05)
+
+User request: (1) a downloadable `download.md` a user hands to any AI, and
+the AI understands it and generates code — generated code must compulsory
+include the NeelSearchEngine import; (2) "super-fast code": complex, all hot
+paths in Rust for speed.
+
+- [repo] New Rust module `src/turbo.rs` (~460 lines incl. 9 offline unit
+  tests) — the super-fast engine:
+  - `run_pool`: bounded thread pool (channel-per-worker — std mpsc Receiver
+    is not cloneable; round-robin static split, input order restored via
+    index tags; threads clamped 1..=16).
+  - `turbo_search`: parallel fan-out of up to MAX_QUERIES=500 (honest guard
+    error) through the existing provider engine (`web_search_detailed`:
+    DDG Lite + Bing RSS + Wikipedia in parallel, hardened HTTP layer).
+  - `aggregate`: global dedupe via `search::dedupe_key` (made pub),
+    cross-query hit ranking (hits desc, stable first-seen tie-break,
+    queries/engines per URL), per-query limit (0=unlimited), latency stats
+    (avg/min/p50/p95/max), throughput qps, provider ok/empty/error tallies,
+    per_query + ranked_top sections. Schema `neel-turbo/v1`.
+- [repo] Wiring: `pub mod turbo` (lib.rs); main.rs `turbo` subcommand
+  (positional queries | `--file F` | `--stdin`; `--threads/--limit/--top`;
+  clamp + honest errors, exit 1); help + endpoints line; `/download.md`
+  route serves the guide embedded via `include_str!` (text/markdown).
+  MANIFEST.in ships download.md in the sdist; publish.yml CI test job now
+  runs `test_turbo` too.
+- [repo] `neelsearch.py`: `.turbo(queries, threads=4, limit=5, top=20)` —
+  thin subprocess shim (all heavy lifting stays in Rust); ValueError on
+  empty list; RuntimeError with the honest CLI stderr. New `test_turbo.py`
+  (3 mocked-subprocess tests pin argv/JSON/error contract).
+- [repo] `download.md` (~10 KB) — AI Integration Guide: what the engine is;
+  install (pip / Termux / cargo); **hard contract R1–R6** for AI-generated
+  code (R1: every snippet MUST contain `from neelsearch import
+  NeelSearchEngine`; R2: only real APIs; R3: never fabricate results;
+  R4: speed work goes in the Rust core — section 5 map; R5: honest
+  try/except RuntimeError; R6: runnable __main__ demo); full API reference
+  (search/page/turbo, SearchAfk sharding, CLI, HTTP endpoints); 5 generation
+  templates T1–T5; AI self-check checklist. Served live at GET /download.md.
+- [phone] Verification: cargo fmt --check ✓; cargo test --locked → **50
+  passed** (41 + 9 new turbo) + 1 doc test, no warnings ✓; python unittest
+  → **34 OK** (31 + 3) ✓; release build ✓ (neel-search 3.5M). Live:
+  server restarted (health 0.2.6); /download.md → 200, 10,218 bytes,
+  text/markdown ✓; turbo CLI 6 real queries × 3 threads → wall **1.98s**,
+  **3.03 q/s**, 6/6 ok, 0 empty/errors, 18 results (all unique), providers
+  6/6 ok everywhere (fully recovered), latency avg 0.90s / p95 1.07s,
+  ranked_top real ✓; `--file` mode 2 queries ✓; `--stdin` 1 query ✓;
+  Python `.turbo()` wrapper → 2 queries, top hit https://releases.rs/ ✓.
+- Note: turbo + download.md are unreleased — they ship with the next
+  version bump (0.2.7) on the user's go-ahead. Committed + pushed.

@@ -33,7 +33,9 @@ fn print_help() {
          USAGE (agent CLI):\n  \
            neel-search search \"query\"         JSON results + AI answer (if key set)\n  \
            neel-search search \"q\" --deep 3    also fetch top 3 pages into the AI context\n  \
-           neel-search page <url>             JSON full readable text of any page\n\n\
+           neel-search page <url>             JSON full readable text of any page\n  \
+           neel-search turbo \"q1\" \"q2\" ...    superfast parallel batch + cross-query ranking\n  \
+           neel-search turbo --file F | --stdin  [--threads N --limit N --top N]\n\n\
          FLAGS:\n  \
            --deep N        deep-fetch N result pages (max 10)\n  \
            -h, --help      show this help\n  \
@@ -129,6 +131,83 @@ fn cli_mode(args: Vec<String>) {
                 }
             }
         }
+        "turbo" => {
+            // Super-fast parallel batch search (Rust core: src/turbo.rs).
+            let mut threads = 4usize;
+            let mut limit = 5usize;
+            let mut top = 20usize;
+            let mut file: Option<String> = None;
+            let mut use_stdin = false;
+            let mut qs: Vec<String> = Vec::new();
+            let mut i = 1usize;
+            while i < words.len() {
+                let w = words[i].as_str();
+                let next = words.get(i + 1).cloned();
+                match w {
+                    "--threads" | "--limit" | "--top" => {
+                        let n: usize = match next.and_then(|v| v.parse().ok()) {
+                            Some(n) => n,
+                            None => {
+                                eprintln!("usage: {w} needs a number");
+                                std::process::exit(2);
+                            }
+                        };
+                        match w {
+                            "--threads" => threads = n,
+                            "--limit" => limit = n,
+                            _ => top = n,
+                        }
+                        i += 2;
+                    }
+                    "--file" => {
+                        match next {
+                            Some(p) => file = Some(p),
+                            None => {
+                                eprintln!("usage: --file needs a path");
+                                std::process::exit(2);
+                            }
+                        }
+                        i += 2;
+                    }
+                    "--stdin" => {
+                        use_stdin = true;
+                        i += 1;
+                    }
+                    other => {
+                        qs.push(other.to_string());
+                        i += 1;
+                    }
+                }
+            }
+            if let Some(path) = file {
+                let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                    eprintln!("error: cannot read {path}: {e}");
+                    std::process::exit(1);
+                });
+                qs.extend(text.lines().map(str::to_string));
+            }
+            if use_stdin {
+                use std::io::Read;
+                let mut buf = String::new();
+                if std::io::stdin().read_to_string(&mut buf).is_err() {
+                    eprintln!("error: cannot read stdin");
+                    std::process::exit(1);
+                }
+                qs.extend(buf.lines().map(str::to_string));
+            }
+            let opts = neel_search::turbo::TurboOptions {
+                threads: threads.clamp(1, 16),
+                limit,
+                top,
+            };
+            match neel_search::turbo::turbo_search(&qs, &opts) {
+                Ok(report) => println!("{}", serde_json::to_string_pretty(&report).unwrap()),
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         _ => {
             // Bare query without a subcommand: treat everything as the query.
             let query = words.join(" ").trim().to_string();
@@ -187,7 +266,7 @@ fn server_mode() {
         neel_search::search::http_retries(),
         neel_search::search::http_max_redirects(),
     );
-    println!("   Endpoints: / · /search?q= · /api/search?q=[&deep=N&limit=N] · /page?url= · /suggest?q= · /stats · /health");
+    println!("   Endpoints: / · /search?q= · /api/search?q=[&deep=N&limit=N] · /page?url= · /suggest?q= · /stats · /health · /download.md");
 
     for request in server.incoming_requests() {
         std::thread::spawn(move || handle(request));
@@ -359,6 +438,12 @@ fn handle(request: tiny_http::Request) {
                 Err(e) => respond(request, 502, JSON, json_err(&e)),
             }
         }
+        "/download.md" => respond(
+            request,
+            200,
+            "text/markdown; charset=utf-8",
+            include_str!("../download.md").to_string(),
+        ),
         _ => respond(request, 404, HTML, render::not_found()),
     }
 }
