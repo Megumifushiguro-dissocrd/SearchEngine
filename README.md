@@ -279,4 +279,15 @@ In test we have found some insane thing when we did 10 shards = 100 web:
 The whole installation takes: under *~1MB storage*
 Takes only *1 minute* to compiling and building
 
+Fact: Tested mobile: 
+Redmi 13C 5G (8+8/256)
+Vivo Y19 (6/128)
+Galaxy A04e (4/64)
+Galaxy A03 (4/64)
+Redmi Note 7s (4/64)
+Redmi Note 13 5G (12+8/256)
+
+
+      
+
 
