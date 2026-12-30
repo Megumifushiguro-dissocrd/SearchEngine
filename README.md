@@ -293,6 +293,15 @@ Galaxy A03 (4/64)
 Redmi Note 7s (4/64)
 Redmi Note 13 5G (12+8/256)
 
+## About Neel Madanlal 
+
+Neel Madanlal is 13 years old software developer, which he has developed:
+• 'Discord Bot template'
+• 'NeelSearchEngine'
+• 'https://zyxobot.top'
+• 'https://nexusdevs.online'
+• 'https://huggingface.co/EmpireNeelYT2/Zyxo3.0
+
 ## License
 
 MIT
