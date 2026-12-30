@@ -1,6 +1,6 @@
 [package]
 name = "neel-search"
-version = "0.2.7"
+version = "0.2.8"
 edition = "2021"
 description = "NeelSearchEngine — unlimited scraper-powered search engine for humans and AI agents, in Rust"
 license = "MIT"

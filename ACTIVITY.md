@@ -1092,3 +1092,9 @@ rules, now work, when you done then ping me."
   reaping), health 0.2.7, clean rerun done.
 - Note: unreleased — ships with the next version bump (0.2.8) on the
   user's go-ahead.
+- [repo] (~21:20) Cut v0.2.8: version bumped (pyproject + Cargo + lock via
+  `cargo update --workspace`), committed, tagged v0.2.8, pushed — CI trusted
+  publishing runs. Release content = Session 17 (native `plan` divide
+  preview + `shard_counts_of` safe helper + rule R10 + MultiShard docs) on
+  top of 0.2.7 (research/turbo/KittenBridge/download.md). Verification
+  appended on completion.
