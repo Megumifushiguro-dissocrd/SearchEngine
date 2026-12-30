@@ -599,3 +599,86 @@ dist/* with twine and verify `pip install NeelSearchEngine`.
   from pip's HTTP cache of the simple index (normal PyPI propagation lag);
   `--upgrade` or `--no-cache-dir` picks 0.2.3 — not a packaging issue.
   Committed log + pushed; test venvs removed.
+
+## Session 11 — HTTP reliability hardening + zyxobot.top timeout root cause (2026-12-30, ~11:40–12:20)
+
+User report: `NeelSearchEngine().page("https://zyxobot.top/")` raised
+`RuntimeError: ... Connection Failed: Connect error: connection timed out`.
+Directive: inspect the whole repo first, trace the full HTTP path, find the
+real root cause (do not assume a longer timeout fixes it), improve connection
+reliability (configurable connect/overall timeouts, bounded retries with
+exponential backoff, proper redirects, clear errors), preserve all APIs and
+functionality, never disable TLS verification or fabricate results, add
+tests, run fmt/test/build + the Python snippet. Workflow: EDIT → REVIEW →
+FINAL CHECKUP.
+
+- [phone] Root-cause inspection (before any edit):
+  - Path traced: neelsearch.py `page()` → CLI subprocess → main.rs
+    `eprintln!("error: {e}")` → lib.rs `page()` → search.rs `fetch_page()`
+    → `get_with_retry()` → ureq 2.12.1 `call()`; the message is ureq's
+    `ErrorKind::ConnectionFailed` + "Connect error" + io timeout
+    (stream.rs:426) — i.e. the TCP connect phase never completed.
+  - DNS at incident time: zyxobot.top → 176.100.39.73 (A only, no AAAA);
+    identical via system resolver, Cloudflare DoH and Google DNS → not DNS
+    pollution. Origin IP: AS58087 Florian Kolb / Datalix, Germany.
+  - TCP at incident time: blackholed on 443/80/8080/8443/2053 from this
+    network (curl 20s, no SYN-ACK); independent vantage points also failed —
+    allorigins proxy returned HTTP 522 ("origin connection timed out") and
+    the assistant webfetch timed out. Control: example.com connected in
+    0.09–0.14s (IPv4+IPv6 egress healthy).
+  - Root cause: transient server-side outage (origin down/firewalled at the
+    time). The engine reported it faithfully; raising the timeout alone
+    could not help (no SYN response at all). The "{url}: " prefix in the
+    user's message is not produced by current source (older build or
+    paraphrase); new errors always embed the URL explicitly.
+  - Recovery confirmed same session: same IP, DNS unchanged; curl → 200
+    (connect 0.36s, TLS 0.71s, total 3.5s — slow-ish origin). The exact task
+    snippet then printed title "Zyxo - Leveling, giveaways and tickets for
+    your server" + text successfully.
+- [repo] EDIT — src/search.rs (additive; no public API changed):
+  - Pure parsers `parse_secs_env`/`parse_count_env` + pub accessors:
+    `http_timeout_secs` (HTTP_TIMEOUT, 25), `http_connect_timeout_secs`
+    (HTTP_CONNECT_TIMEOUT, 10, capped by overall timeout), `http_retries`
+    (HTTP_RETRIES, default 2, 0..=8), `http_max_redirects`
+    (HTTP_MAX_REDIRECTS, default 5, 0..=20; 0 = return the 3xx).
+  - `agent()` wires the configurable connect timeout + redirect limit.
+  - Exponential backoff `backoff_ms_cfg` (250ms→500→1s→2s→4s cap);
+    `get_with_retry` delegates to new testable `get_with_retry_cfg`.
+  - `is_retryable` refined: transport errors except TooManyRedirects/
+    InvalidUrl/UnknownScheme + statuses 429/500/502/503/504 (was: single
+    fixed-250ms retry on any 5xx/transport).
+  - New `describe_error`: URL + attempt count + phase classification (DNS /
+    connect timeout / refused / unreachable / Io / redirect loop / invalid
+    URL / HTTP status with hints) + underlying ureq message retained.
+  - Security posture: rustls + bundled webpki-roots (TLS verification always
+    on; pure Rust → Termux/Android-friendly); engine never downgrades
+    https→http itself; server-issued redirects followed up to the limit and
+    the final URL reported in PageContent.url (never silent); no fabricated
+    results on failure.
+- [repo] src/main.rs: --help ENV section lists the new vars; server startup
+  prints an "HTTP: timeout/connect/retries/redirects" config line.
+- [repo] Docs: README env table (+3 rows; HTTP_TIMEOUT row corrected),
+  RULES.md engine_retries 1→2 + new connect_timeout_seconds/max_redirects.
+- [repo] 10 new tests (scripted local TCP server helper): backoff schedule,
+  env parsers, retry-then-succeed, bounded give-up with attempt count, no
+  retry on 4xx, 429 retried, connection-refused clarity, redirect follow +
+  final URL, redirect loop NOT retried, DNS failure includes URL.
+- [repo] cargo fmt normalization disclosure: src/multishard.rs +
+  src/bin/neel-multishard.rs show diffs because the Session 7 commits were
+  never fmt-clean and FINAL CHECKUP requires `cargo fmt --check` to pass.
+  Proven byte-identical to `rustfmt(HEAD)` for both files (diff vs a
+  rustfmt-formatted HEAD copy is empty) — whitespace/re-wrapping/trailing
+  commas only, zero semantic change; all multishard tests stay green.
+- [phone] FINAL CHECKUP: `cargo fmt --check` ✓; `cargo test --locked` → 39
+  passed (29 existing + 10 new) + 1 doc test, no warnings ✓;
+  `cargo build --release --locked` ✓ (neel-search 3.4M, neel-multishard 2.2M);
+  `python3 -m unittest test_neel_afk test_multishard` → 29 OK ✓ (package
+  compatibility); task snippet on zyxobot.top → SUCCESS after origin
+  recovery; controls: example.com page fetch ✓, live search count 12
+  (bing-rss ok, duckduckgo-lite ok, wikipedia empty-transient) ✓.
+- Remaining limits: origin outages are server-side — the engine now reports
+  them with phase-level clarity after bounded retries instead of a bare ureq
+  string; the aarch64 wheel on PyPI still bundles the pre-hardening 0.2.3
+  binaries until a 0.2.4 release is cut; only Linux wheels published; the
+  :8080 server (if still running) is the old 0.2.2 binary — restart onto the
+  new build when convenient.

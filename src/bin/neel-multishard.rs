@@ -83,8 +83,7 @@ fn parse_args() -> Result<Args, String> {
             if let Some(v) = inline.clone() {
                 return Ok(v);
             }
-            it.next()
-                .ok_or_else(|| format!("{name} requires a value"))
+            it.next().ok_or_else(|| format!("{name} requires a value"))
         };
         match flag.as_str() {
             "-h" | "--help" => args.help = true,
@@ -144,7 +143,10 @@ fn ram_json(err: &RamError) -> Value {
 }
 
 fn print_json(value: &Value) {
-    println!("{}", serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".into()));
+    println!(
+        "{}",
+        serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".into())
+    );
 }
 
 fn run_stdio(manager: MultiShard) -> u8 {
@@ -194,10 +196,7 @@ fn run_stdio(manager: MultiShard) -> u8 {
                             .collect()
                     })
                     .unwrap_or_default();
-                let merge = req
-                    .get("merge")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
+                let merge = req.get("merge").and_then(|v| v.as_bool()).unwrap_or(false);
                 manager.search_many(&queries, limit, deep, merge)
             }
             "sleep_idle" => Ok(json!({"slept": manager.sleep_idle_shards()})),

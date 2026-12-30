@@ -78,7 +78,10 @@ cargo build --release
 | `MAX_RESULTS` | Optional cap on results per query (`max_scraper` is unlimited without it) | unlimited |
 | `CACHE_TTL` | Seconds to cache repeated queries (`0` disables cache) | `300` |
 | `DEEP_PAGE_CHARS` | Chars of each page included in deep-mode AI context | `4000` |
-| `HTTP_TIMEOUT` | Per-request HTTP timeout in seconds (connect timeout is min(10, this)) | `25` |
+| `HTTP_TIMEOUT` | Overall per-request HTTP timeout in seconds | `25` |
+| `HTTP_CONNECT_TIMEOUT` | TCP/TLS connect timeout in seconds (capped by `HTTP_TIMEOUT`) | `10` |
+| `HTTP_RETRIES` | Retries per request for transient errors (transport + 429/500/502/503/504), exponential backoff 250 ms → 4 s cap | `2` (0–8) |
+| `HTTP_MAX_REDIRECTS` | Redirect chain limit per request (`0` = don't follow, return the 3xx) | `5` (0–20) |
 | `MAX_PAGE_BYTES` | Byte cap on downloaded page/search bodies (`0` disables the cap) | `5242880` (5 MiB) |
 | `GEMINI_API_KEY` | Enable Gemini answers | — |
 | `GEMINI_MODEL` | Gemini model name | `gemini-2.0-flash` |

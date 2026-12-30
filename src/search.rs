@@ -60,12 +60,44 @@ pub struct WebSearchOutcome {
     pub providers: BTreeMap<String, ProviderStatus>,
 }
 
-fn http_timeout_secs() -> u64 {
-    std::env::var("HTTP_TIMEOUT")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
+/// Parse a positive-integer env var; missing/invalid/zero falls back to `default`.
+fn parse_secs_env(raw: Option<String>, default: u64) -> u64 {
+    raw.and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|n| *n > 0)
-        .unwrap_or(25)
+        .unwrap_or(default)
+}
+
+/// Parse a count env var clamped into `0..=max`; missing/invalid/out-of-range
+/// falls back to `default`.
+fn parse_count_env(raw: Option<String>, default: u32, max: u32) -> u32 {
+    match raw.and_then(|v| v.trim().parse::<u32>().ok()) {
+        Some(n) if n <= max => n,
+        _ => default,
+    }
+}
+
+/// Overall per-request HTTP timeout in seconds (HTTP_TIMEOUT, default 25).
+pub fn http_timeout_secs() -> u64 {
+    parse_secs_env(std::env::var("HTTP_TIMEOUT").ok(), 25)
+}
+
+/// TCP/TLS connect timeout in seconds (HTTP_CONNECT_TIMEOUT, default 10).
+/// Always capped by the overall request timeout in `agent()`.
+pub fn http_connect_timeout_secs() -> u64 {
+    parse_secs_env(std::env::var("HTTP_CONNECT_TIMEOUT").ok(), 10)
+}
+
+/// Retries per request after the first attempt (HTTP_RETRIES, default 2,
+/// clamped 0..=8). Only transient failures are retried (see `is_retryable`);
+/// waits use exponential backoff (see `backoff_ms`).
+pub fn http_retries() -> u32 {
+    parse_count_env(std::env::var("HTTP_RETRIES").ok(), 2, 8)
+}
+
+/// Redirect chain limit per request (HTTP_MAX_REDIRECTS, default 5, clamped
+/// 0..=20). `0` returns the 3xx response instead of following it.
+pub fn http_max_redirects() -> u32 {
+    parse_count_env(std::env::var("HTTP_MAX_REDIRECTS").ok(), 5, 20)
 }
 
 /// Byte cap for downloaded bodies (memory safety on phones).
@@ -82,35 +114,135 @@ pub fn max_page_bytes() -> usize {
 }
 
 /// Shared HTTP agent: one connection pool for the whole process.
+///
+/// Timeouts and the redirect limit come from the environment (see
+/// `http_timeout_secs` and friends). TLS verification is always on (ureq +
+/// rustls with bundled webpki-roots). The engine never downgrades an
+/// https:// request to http:// on its own initiative; server-issued
+/// redirects are followed up to HTTP_MAX_REDIRECTS and the final URL is
+/// reported in `PageContent.url`, so redirects are never silent.
 pub fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         let timeout = Duration::from_secs(http_timeout_secs());
+        let connect = Duration::from_secs(http_connect_timeout_secs()).min(timeout);
         ureq::AgentBuilder::new()
             .timeout(timeout)
-            .timeout_connect(Duration::from_secs(10).min(timeout))
+            .timeout_connect(connect)
+            .redirects(http_max_redirects())
             .user_agent(USER_AGENT)
             .build()
     })
 }
 
-/// Retry only on transient failures (transport errors and 5xx),
-/// never on 4xx responses such as 403/404.
+/// Exponential backoff constants: retry waits grow 250ms, 500ms, 1s, 2s and
+/// cap at 4s.
+const BACKOFF_BASE_MS: u64 = 250;
+const BACKOFF_CAP_MS: u64 = 4_000;
+
+/// Wait before retry number `attempt` (0-based): exponential from `base_ms`,
+/// capped at 4s. Production uses BACKOFF_BASE_MS; tests use 1ms to stay fast
+/// and deterministic.
+fn backoff_ms_cfg(attempt: u32, base_ms: u64) -> u64 {
+    base_ms
+        .saturating_mul(1u64 << attempt.min(20))
+        .min(BACKOFF_CAP_MS)
+}
+
+/// Retry only transient failures: transport errors (except permanently
+/// malformed requests and redirect loops) plus rate-limit/server statuses
+/// 429/500/502/503/504. Never retry other 4xx (403/404/...), non-transient
+/// 5xx such as 501/505, or captcha/block pages (those are 200s or 4xx).
 fn is_retryable(err: &ureq::Error) -> bool {
     match err {
-        ureq::Error::Status(code, _) => *code >= 500,
-        ureq::Error::Transport(_) => true,
+        ureq::Error::Status(code, _) => matches!(code, 429 | 500 | 502 | 503 | 504),
+        ureq::Error::Transport(t) => !matches!(
+            t.kind(),
+            ureq::ErrorKind::TooManyRedirects
+                | ureq::ErrorKind::InvalidUrl
+                | ureq::ErrorKind::UnknownScheme
+        ),
     }
 }
 
-fn get_with_retry(agent: &ureq::Agent, url: &str) -> Result<ureq::Response, String> {
-    match agent.get(url).call() {
-        Ok(resp) => Ok(resp),
-        Err(e) if is_retryable(&e) => {
-            std::thread::sleep(Duration::from_millis(250));
-            agent.get(url).call().map_err(|e| e.to_string())
+/// Build a clear, honest error message: what was fetched, how many attempts
+/// were made, which phase failed and why. Never claims success; always keeps
+/// ureq's underlying message for debugging.
+fn describe_error(url: &str, attempts: u32, err: &ureq::Error) -> String {
+    let tries = if attempts > 1 {
+        format!(" after {attempts} attempts")
+    } else {
+        String::new()
+    };
+    match err {
+        ureq::Error::Status(code, _) => {
+            let hint = match code {
+                429 => " (rate limited — the server asked to slow down)",
+                502 | 503 | 504 => " (upstream/server error — often temporary)",
+                _ => "",
+            };
+            format!("server returned HTTP {code}{hint} for {url}{tries}")
         }
-        Err(e) => Err(e.to_string()),
+        ureq::Error::Transport(t) => {
+            let full = err.to_string().to_ascii_lowercase();
+            let phase = match t.kind() {
+                ureq::ErrorKind::Dns => {
+                    "DNS lookup failed — the hostname does not exist or the resolver is unreachable"
+                        .to_string()
+                }
+                ureq::ErrorKind::ConnectionFailed => {
+                    if full.contains("timed out") || full.contains("timeout") {
+                        "TCP connect timed out — the server did not answer the connection attempt; it is likely down, overloaded, or filtering this network".to_string()
+                    } else if full.contains("refused") {
+                        "connection refused — nothing is listening on that address/port".to_string()
+                    } else if full.contains("unreachable") {
+                        "host or network unreachable — no route to the server from this machine"
+                            .to_string()
+                    } else {
+                        "connection to the server failed".to_string()
+                    }
+                }
+                ureq::ErrorKind::TooManyRedirects => {
+                    let at = t.url().map(|u| u.as_str()).unwrap_or(url);
+                    format!("redirect chain exceeded the limit (HTTP_MAX_REDIRECTS) at {at}")
+                }
+                ureq::ErrorKind::Io => "network error while talking to the server".to_string(),
+                ureq::ErrorKind::InvalidUrl => "the URL is not a valid http(s) URL".to_string(),
+                ureq::ErrorKind::UnknownScheme => "only http(s) URLs are supported".to_string(),
+                other => format!("{other:?}"),
+            };
+            format!("fetch failed for {url}{tries}: {phase}. Underlying error: {err}")
+        }
+    }
+}
+
+/// GET with bounded retries and exponential backoff; the retry count comes
+/// from HTTP_RETRIES (see `http_retries`).
+fn get_with_retry(agent: &ureq::Agent, url: &str) -> Result<ureq::Response, String> {
+    get_with_retry_cfg(agent, url, http_retries(), BACKOFF_BASE_MS)
+}
+
+/// Retryable core of `get_with_retry` with an explicit retry count and
+/// backoff base (tests use a 1ms base to stay fast and deterministic).
+fn get_with_retry_cfg(
+    agent: &ureq::Agent,
+    url: &str,
+    retries: u32,
+    backoff_base_ms: u64,
+) -> Result<ureq::Response, String> {
+    let mut attempts: u32 = 0;
+    loop {
+        attempts += 1;
+        match agent.get(url).call() {
+            Ok(resp) => return Ok(resp),
+            Err(e) if is_retryable(&e) && attempts <= retries => {
+                std::thread::sleep(Duration::from_millis(backoff_ms_cfg(
+                    attempts - 1,
+                    backoff_base_ms,
+                )));
+            }
+            Err(e) => return Err(describe_error(url, attempts, &e)),
+        }
     }
 }
 
@@ -974,5 +1106,189 @@ mod tests {
         let json = r#"{"query":{"search":[{"title":"AC/DC","snippet":"band"}]}}"#;
         let r = parse_wikipedia(json);
         assert_eq!(r[0].url, "https://en.wikipedia.org/wiki/AC/DC");
+    }
+
+    // --- HTTP reliability: config parsing, backoff, retries, failures ---
+
+    fn test_agent() -> ureq::Agent {
+        ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(5))
+            .timeout_connect(std::time::Duration::from_secs(2))
+            .redirects(3)
+            .user_agent(USER_AGENT)
+            .build()
+    }
+
+    /// Minimal scripted HTTP server: responds per hit index (the last entry
+    /// repeats), counts connections, and closes after every response
+    /// (`Connection: close`), so each retry is a fresh, countable request.
+    fn spawn_scripted_server(
+        respond: impl Fn(usize) -> (u16, String, Option<String>) + Send + 'static,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+        let port = listener.local_addr().expect("local addr").port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_t = hits.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut buf = [0u8; 8192];
+                let _ = stream.read(&mut buf); // GET request head
+                let n = hits_t.fetch_add(1, Ordering::SeqCst);
+                let (status, body, location) = respond(n);
+                let mut out = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    body.len()
+                );
+                if let Some(loc) = location {
+                    out.push_str(&format!("Location: {loc}\r\n"));
+                }
+                out.push_str("\r\n");
+                let _ = stream.write_all(out.as_bytes());
+                let _ = stream.write_all(body.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), hits)
+    }
+
+    #[test]
+    fn backoff_is_exponential_and_capped() {
+        assert_eq!(backoff_ms_cfg(0, BACKOFF_BASE_MS), 250);
+        assert_eq!(backoff_ms_cfg(1, BACKOFF_BASE_MS), 500);
+        assert_eq!(backoff_ms_cfg(2, BACKOFF_BASE_MS), 1000);
+        assert_eq!(backoff_ms_cfg(3, BACKOFF_BASE_MS), 2000);
+        assert_eq!(backoff_ms_cfg(4, BACKOFF_BASE_MS), 4000);
+        assert_eq!(backoff_ms_cfg(9, BACKOFF_BASE_MS), 4000);
+        assert_eq!(backoff_ms_cfg(2, 1), 4);
+        assert_eq!(backoff_ms_cfg(30, 1), 4000);
+    }
+
+    #[test]
+    fn env_parsers_reject_bad_values() {
+        assert_eq!(parse_secs_env(Some("10".into()), 25), 10);
+        assert_eq!(parse_secs_env(Some(" 7 ".into()), 25), 7);
+        assert_eq!(parse_secs_env(Some("0".into()), 25), 25);
+        assert_eq!(parse_secs_env(Some("abc".into()), 25), 25);
+        assert_eq!(parse_secs_env(None, 25), 25);
+        assert_eq!(parse_count_env(Some("3".into()), 2, 8), 3);
+        assert_eq!(parse_count_env(Some("0".into()), 2, 8), 0);
+        assert_eq!(parse_count_env(Some("99".into()), 2, 8), 2);
+        assert_eq!(parse_count_env(Some("x".into()), 2, 8), 2);
+        assert_eq!(parse_count_env(None, 2, 8), 2);
+    }
+
+    #[test]
+    fn retries_transient_server_errors_then_succeeds() {
+        let (base, hits) = spawn_scripted_server(|n| match n {
+            0 => (500, "boom".into(), None),
+            1 => (502, "bad gateway".into(), None),
+            _ => (200, "<html><body>final ok</body></html>".into(), None),
+        });
+        let agent = test_agent();
+        let resp =
+            get_with_retry_cfg(&agent, &format!("{base}/x"), 2, 1).expect("succeeds after retries");
+        assert_eq!(resp.status(), 200);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn gives_up_after_bounded_retries_on_5xx() {
+        let (base, hits) = spawn_scripted_server(|_| (503, "unavailable".into(), None));
+        let agent = test_agent();
+        let err = get_with_retry_cfg(&agent, &format!("{base}/x"), 2, 1).unwrap_err();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert!(err.contains("503"), "{err}");
+        assert!(err.contains("3 attempts"), "{err}");
+    }
+
+    #[test]
+    fn never_retries_client_errors() {
+        let (base, hits) = spawn_scripted_server(|_| (404, "nope".into(), None));
+        let agent = test_agent();
+        let err = get_with_retry_cfg(&agent, &format!("{base}/x"), 3, 1).unwrap_err();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(err.contains("404"), "{err}");
+    }
+
+    #[test]
+    fn retries_rate_limit_429() {
+        let (base, hits) = spawn_scripted_server(|n| {
+            if n == 0 {
+                (429, "slow down".into(), None)
+            } else {
+                (200, "ok".into(), None)
+            }
+        });
+        let agent = test_agent();
+        let resp = get_with_retry_cfg(&agent, &format!("{base}/x"), 2, 1).expect("429 is retried");
+        assert_eq!(resp.status(), 200);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn connection_refused_is_reported_clearly() {
+        // Bind and immediately drop to get a definitely-closed port.
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let agent = test_agent();
+        let err =
+            get_with_retry_cfg(&agent, &format!("http://127.0.0.1:{port}/"), 2, 1).unwrap_err();
+        assert!(err.contains("127.0.0.1"), "{err}");
+        assert!(
+            err.contains("refused") || err.contains("3 attempts"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn follows_redirects_and_reports_final_url() {
+        let (base, hits) = spawn_scripted_server(|n| {
+            if n == 0 {
+                (302, String::new(), Some("/end".into()))
+            } else {
+                (
+                    200,
+                    "<html><head><title>T</title></head><body>hello-redirect</body></html>".into(),
+                    None,
+                )
+            }
+        });
+        let agent = test_agent();
+        let page = fetch_page(&agent, &format!("{base}/start")).expect("follows redirect");
+        assert!(page.text.contains("hello-redirect"), "{}", page.text);
+        assert!(page.url.ends_with("/end"), "{}", page.url);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn redirect_loop_is_not_retried_and_reports_clearly() {
+        let (base, hits) = spawn_scripted_server(|_| (302, String::new(), Some("/loop".into())));
+        let agent = test_agent(); // redirects(3)
+        let err = get_with_retry_cfg(&agent, &format!("{base}/loop"), 2, 1).unwrap_err();
+        assert!(err.to_ascii_lowercase().contains("redirect"), "{err}");
+        // One attempt only (redirect loops are not transient): initial
+        // request plus at most 3 followed redirects. A retry bug would
+        // multiply this count.
+        let n = hits.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(n >= 1 && n <= 4, "unexpected request count {n}");
+    }
+
+    #[test]
+    fn dns_failure_error_includes_url() {
+        let agent = test_agent();
+        let err = get_with_retry_cfg(&agent, "http://neel-does-not-exist-xyz.invalid/", 0, 1)
+            .unwrap_err();
+        assert!(
+            err.contains("fetch failed for http://neel-does-not-exist-xyz.invalid"),
+            "{err}"
+        );
     }
 }

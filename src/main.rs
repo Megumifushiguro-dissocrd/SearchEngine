@@ -41,6 +41,8 @@ fn print_help() {
          ENV:\n  \
            PORT, MAX_RESULTS (unlimited by default), CACHE_TTL (seconds, 0=off),\n  \
            DEEP_PAGE_CHARS, HTTP_TIMEOUT (seconds, default 25),\n  \
+           HTTP_CONNECT_TIMEOUT (seconds, default 10), HTTP_RETRIES (default 2),\n  \
+           HTTP_MAX_REDIRECTS (default 5, 0=return 3xx),\n  \
            MAX_PAGE_BYTES (default 5 MiB, 0=off), GEMINI_API_KEY | OPENAI_API_KEY\n  \
            (+ GEMINI_MODEL, OPENAI_MODEL, OPENAI_BASE_URL)",
         env!("CARGO_PKG_VERSION")
@@ -166,6 +168,13 @@ fn server_mode() {
         "   Result limit: none (optional MAX_RESULTS) · page body cap: {} · cache TTL: {}s",
         cap,
         std::env::var("CACHE_TTL").unwrap_or_else(|_| "300".into())
+    );
+    println!(
+        "   HTTP: timeout {}s · connect {}s · retries {} · max redirects {}",
+        neel_search::search::http_timeout_secs(),
+        neel_search::search::http_connect_timeout_secs(),
+        neel_search::search::http_retries(),
+        neel_search::search::http_max_redirects(),
     );
     println!("   Endpoints: / · /search?q= · /api/search?q=[&deep=N&limit=N] · /page?url= · /suggest?q= · /stats · /health");
 

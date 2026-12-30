@@ -20,8 +20,10 @@ identity: >
 max_scraper: unlimited     # no engine-imposed cap by default (optional MAX_RESULTS); merges each provider's current result page, pagination not implemented
 fetch_limit: none          # no user-configured fetch limit; internal 5 MiB per-body safety cap (MAX_PAGE_BYTES, 0=disables)
 max_retries: 1             # agent retries per failed/irrelevant query, at most
-engine_retries: 1          # HTTP retry only for transport errors / 5xx (never 4xx or captchas)
-timeout_seconds: 25        # HTTP timeout per request (HTTP_TIMEOUT env var)
+engine_retries: 2          # HTTP retries per request (HTTP_RETRIES env, 0..=8): transport errors + 429/500/502/503/504 only — never other 4xx/5xx, redirect loops or invalid URLs; exponential backoff 250ms→4s cap
+timeout_seconds: 25        # overall HTTP timeout per request (HTTP_TIMEOUT env var)
+connect_timeout_seconds: 10 # TCP/TLS connect timeout (HTTP_CONNECT_TIMEOUT env; capped by timeout_seconds)
+max_redirects: 5           # redirect chain limit per request (HTTP_MAX_REDIRECTS env, 0..=20; 0 = return the 3xx)
 max_page_bytes: 5242880    # memory-safety cap on downloaded bodies (MAX_PAGE_BYTES env var; 0=off)
 max_context_results: 6     # results handed to the AI for the answer summary
 max_snippet_chars: 400     # snippet truncation length in the AI prompt

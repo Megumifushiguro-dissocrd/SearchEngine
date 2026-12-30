@@ -85,13 +85,22 @@ impl MultiShardConfig {
         let obj = value
             .as_object()
             .ok_or_else(|| "config must be a JSON object".to_string())?;
-        let url = normalize_url(&get_string(obj, &["Url"]).unwrap_or_else(|| "http://127.0.0.1:8080".into()))?;
+        let url = normalize_url(
+            &get_string(obj, &["Url"]).unwrap_or_else(|| "http://127.0.0.1:8080".into()),
+        )?;
         let sharding = parse_sharding(lookup(obj, &["Sharding", "Shards"]).unwrap_or(&json!(2)))?;
         let raw_log = get_string(obj, &["MultiShard_log", "Multi_shard_log"]).unwrap_or_default();
         let log_path = resolve_log_path(&raw_log, base_dir);
         let sleep_after = parse_f64(
-            lookup(obj, &["MultiShard_sleep_after", "MultiShard_sleep_seconds", "Multi_shard_sleep_after"])
-                .unwrap_or(&json!(30.0)),
+            lookup(
+                obj,
+                &[
+                    "MultiShard_sleep_after",
+                    "MultiShard_sleep_seconds",
+                    "Multi_shard_sleep_after",
+                ],
+            )
+            .unwrap_or(&json!(30.0)),
             "MultiShard_sleep_after",
             0.1,
             86_400.0,
@@ -109,8 +118,16 @@ impl MultiShardConfig {
             10_240.0,
         )?;
         let ram_limit_percent = parse_f64(
-            lookup(obj, &["Ram_limit_percent", "RamLimit_percent", "RamLimit", "Ram_limit"])
-                .unwrap_or(&json!(95.0)),
+            lookup(
+                obj,
+                &[
+                    "Ram_limit_percent",
+                    "RamLimit_percent",
+                    "RamLimit",
+                    "Ram_limit",
+                ],
+            )
+            .unwrap_or(&json!(95.0)),
             "Ram_limit_percent",
             1.0,
             100.0,
@@ -181,7 +198,9 @@ fn parse_sharding(raw: &Value) -> Result<Sharding, String> {
                     Err("Sharding is too large".into())
                 }
             } else {
-                Err(format!("Sharding must be a positive integer or 'unlimited' (got {raw})"))
+                Err(format!(
+                    "Sharding must be a positive integer or 'unlimited' (got {raw})"
+                ))
             }
         }
         Value::String(s) => {
@@ -212,7 +231,9 @@ fn parse_f64(raw: &Value, name: &str, min: f64, max: f64) -> Result<f64, String>
     };
     match v {
         Some(x) if x.is_finite() && x >= min && x <= max => Ok(x),
-        _ => Err(format!("{name} must be between {min} and {max} (got {raw})")),
+        _ => Err(format!(
+            "{name} must be between {min} and {max} (got {raw})"
+        )),
     }
 }
 
@@ -224,12 +245,18 @@ fn parse_usize(raw: &Value, name: &str, min: usize, max: usize) -> Result<usize,
     };
     match v {
         Some(x) if x >= min && x <= max => Ok(x),
-        _ => Err(format!("{name} must be between {min} and {max} (got {raw})")),
+        _ => Err(format!(
+            "{name} must be between {min} and {max} (got {raw})"
+        )),
     }
 }
 
-fn parse_named_shards(obj: &Map<String, Value>, global_description: &str) -> Result<Vec<NamedShard>, String> {
-    let mut found: std::collections::BTreeMap<usize, (String, String)> = std::collections::BTreeMap::new();
+fn parse_named_shards(
+    obj: &Map<String, Value>,
+    global_description: &str,
+) -> Result<Vec<NamedShard>, String> {
+    let mut found: std::collections::BTreeMap<usize, (String, String)> =
+        std::collections::BTreeMap::new();
     for (key, value) in obj {
         let Some((idx, field)) = parse_multi_key(key) else {
             continue;
@@ -333,7 +360,9 @@ fn resolve_log_path(raw: &str, base_dir: &Path) -> Option<PathBuf> {
     let absolute = if p.is_absolute() {
         p
     } else {
-        std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join(p)
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(p)
     };
     let is_dir = trailing_slash || absolute.is_dir() || absolute.extension().is_none();
     if is_dir {
@@ -364,10 +393,7 @@ fn normalize_url(raw: &str) -> Result<String, String> {
     } else {
         return Err(format!("Url must use http:// or https:// (got {raw})"));
     };
-    let after = normalized
-        .split_once("://")
-        .map(|(_, r)| r)
-        .unwrap_or("");
+    let after = normalized.split_once("://").map(|(_, r)| r).unwrap_or("");
     let host = after.split(['/', '?', '#']).next().unwrap_or("");
     if host.trim().is_empty() {
         return Err(format!("Url must include a host (got {raw})"));
@@ -478,7 +504,9 @@ pub fn used_percent_kb(total_kb: f64, available_kb: f64) -> f64 {
     if total_kb <= 0.0 {
         return 0.0;
     }
-    ((total_kb - available_kb).max(0.0) / total_kb * 100.0).max(0.0).min(100.0)
+    ((total_kb - available_kb).max(0.0) / total_kb * 100.0)
+        .max(0.0)
+        .min(100.0)
 }
 
 // ---------------------------------------------------------------------------
@@ -568,7 +596,11 @@ impl LogSink {
     fn recent_events(&self, limit: usize) -> Vec<Value> {
         let events = self.events.lock().unwrap();
         let len = events.len();
-        events.iter().skip(len.saturating_sub(limit)).cloned().collect()
+        events
+            .iter()
+            .skip(len.saturating_sub(limit))
+            .cloned()
+            .collect()
     }
 }
 
@@ -608,13 +640,7 @@ struct Shard {
 }
 
 impl Shard {
-    fn new(
-        id: usize,
-        name: String,
-        description: String,
-        capacity: usize,
-        memory_mb: f64,
-    ) -> Self {
+    fn new(id: usize, name: String, description: String, capacity: usize, memory_mb: f64) -> Self {
         Self {
             id,
             name,
@@ -870,7 +896,8 @@ impl MultiShard {
         let wave_limit = (pool.len() * cap).max(1);
         let mut results: Vec<Value> = Vec::with_capacity(qs.len());
         for wave in qs.chunks(wave_limit) {
-            let mut pending: Vec<(String, Arc<Shard>, Receiver<Value>)> = Vec::with_capacity(wave.len());
+            let mut pending: Vec<(String, Arc<Shard>, Receiver<Value>)> =
+                Vec::with_capacity(wave.len());
             for (idx, q) in wave.iter().enumerate() {
                 let shard = pool[idx % pool.len()].clone();
                 self.inner.log.log(
@@ -1204,7 +1231,10 @@ fn error_result(
         map.insert("shard_id".into(), json!(s.id));
     }
     if let Some(elapsed) = elapsed_s {
-        map.insert("elapsed_s".into(), json!((elapsed * 10000.0).round() / 10000.0));
+        map.insert(
+            "elapsed_s".into(),
+            json!((elapsed * 10000.0).round() / 10000.0),
+        );
     }
     Value::Object(map)
 }
@@ -1338,7 +1368,9 @@ fn merge_results(results: &[Value], queries: &[String]) -> Value {
             continue;
         };
         for item in items {
-            let Some(obj) = item.as_object() else { continue };
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
             let url = obj.get("url").and_then(|v| v.as_str()).unwrap_or("");
             let key = url.trim().to_ascii_lowercase();
             let key = key.trim_end_matches('/').to_string();
@@ -1394,9 +1426,10 @@ fn close_inner(inner: &Arc<Inner>, emit_event: bool) {
         let _ = h.join();
     }
     for (id, name) in slept {
-        inner
-            .log
-            .log("shard_sleep", vec![("shard_id", json!(id)), ("shard", json!(name))]);
+        inner.log.log(
+            "shard_sleep",
+            vec![("shard_id", json!(id)), ("shard", json!(name))],
+        );
     }
     let wd = inner.watchdog.lock().unwrap().take();
     if let Some(h) = wd {
@@ -1441,15 +1474,25 @@ mod tests {
         assert_eq!(parse_sharding(&json!(3)).unwrap(), Sharding::Count(3));
         assert_eq!(parse_sharding(&json!("0")).unwrap(), Sharding::Unlimited);
         assert_eq!(parse_sharding(&json!("auto")).unwrap(), Sharding::Unlimited);
-        assert_eq!(parse_sharding(&json!("unlimited")).unwrap(), Sharding::Unlimited);
-        for bad in [json!(true), json!(-1), json!("abc"), json!(1.5), json!(null)] {
+        assert_eq!(
+            parse_sharding(&json!("unlimited")).unwrap(),
+            Sharding::Unlimited
+        );
+        for bad in [
+            json!(true),
+            json!(-1),
+            json!("abc"),
+            json!(1.5),
+            json!(null),
+        ] {
             assert!(parse_sharding(&bad).is_err(), "should reject {bad}");
         }
     }
 
     #[test]
     fn parses_named_shards_and_log_path() {
-        let cfg = MultiShardConfig::from_value(&base_config(), Path::new("/tmp/afkconfig")).unwrap();
+        let cfg =
+            MultiShardConfig::from_value(&base_config(), Path::new("/tmp/afkconfig")).unwrap();
         assert_eq!(cfg.sharding, Sharding::Count(2));
         assert_eq!(cfg.log_path, None);
         assert_eq!(cfg.named_shards.len(), 2);
@@ -1491,7 +1534,10 @@ mod tests {
     #[test]
     fn multi_key_parser_handles_name_and_desc() {
         assert_eq!(parse_multi_key("Multi1_name"), Some((1, "name")));
-        assert_eq!(parse_multi_key("multi2_description"), Some((2, "description")));
+        assert_eq!(
+            parse_multi_key("multi2_description"),
+            Some((2, "description"))
+        );
         assert_eq!(parse_multi_key("Multi3_desc"), Some((3, "description")));
         assert_eq!(parse_multi_key("MultiShard_log"), None);
     }
