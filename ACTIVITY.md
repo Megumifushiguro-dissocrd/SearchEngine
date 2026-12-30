@@ -810,3 +810,27 @@ requests arrive, the system goes to sleep. "And now make the changes."
   RAM peak 4648 MB (61.1%, whole-phone); run artifacts ~0.09 MB (filesystem
   delta 13.09 MB includes unrelated background writes). Native event log
   verified exactly 100 dispatch / 100 complete / 10 wake / 10 sleep.
+- [phone] (~15:20) AFK system live test (user request: real logs, RAM, CPU,
+  storage): orchestrator (/tmp/opencode/afk_test/run_afk_test.py) ran the real
+  neel_afk.py daemon (Afk_time=6s, Poll_interval=0.5s, Indexed=true into a
+  dedicated Directory) against the live :8080 engine (pid 28197, v0.2.5).
+  Full lifecycle verified from daemon.log/events.jsonl: ACTIVE → auto
+  enter_afk after 6.38s idle (engine pinned to best core [7]; sysfs offlining
+  of cpu1-6 honestly degraded with PermissionError — offlined=[], no fake
+  success) → REAL search while AFK → exit_afk on activity (affinity restored
+  0-7; engine threads 4→9, cpu 2.0→14.0%) → second enter_afk (6.49s idle) →
+  SIGTERM → "restoring policy and stopping", exit 0. Evidence: 257 metric rows
+  (daemon cpu avg 2.40% / max 26.18%, proc_sum_fallback), events with engine
+  stats deltas (searches 100→101 — exactly the one test search, own-poll
+  subtraction working). Resources: daemon RSS ~28.6 MB; engine RSS 1.4 idle →
+  5.24 MB peak; system RAM avg/peak 4624/4648 MB (61%, whole phone); storage
+  artifacts 183 KB total (metrics.jsonl 90 KB, llm_context 12 KB, status 9.5 KB,
+  index 6.9 KB, events 4.9 KB, benchmark 3.8 KB, cpu_policy_state 225 B);
+  disk 64.94% used, test wrote ~0.2 MB. --benchmark cached mode: 6/6 ok,
+  wall 0.087s, 69.2 req/s, cpu peak 16.74%, latency avg 12.1 ms; warmup
+  real-web 0.84s all providers ok. --benchmark-live (4 unique queries) timed
+  out at 300s: DDG/Wikipedia still recovering from the 100-website burst and
+  the live run's internal daemon session pinned the engine mid-run; the
+  killed subprocess left engine affinity at [7] — detected and RESTORED to
+  0-7 (health ok afterwards). Live benchmark deferred until providers
+  recover (session 5 precedent: 1.885s wall when healthy). Committed + pushed.
