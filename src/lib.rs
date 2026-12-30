@@ -20,18 +20,22 @@ pub mod search;
 pub mod stats;
 pub mod util;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant as Clock};
 
-pub use search::{PageContent, SearchResult};
+pub use search::{PageContent, ProviderStatus, SearchResult};
 
-/// Unlimited scraper-powered search engine.
+/// Scraper-powered search engine.
 ///
-/// Queries DuckDuckGo Lite, Bing and Wikipedia in parallel, merges the
-/// results, enriches them with DuckDuckGo instant answers, caches recent
-/// queries, and (when an AI key is configured) generates a cited answer.
+/// Queries DuckDuckGo Lite, Bing RSS and Wikipedia in parallel, merges and
+/// deduplicates the results, reports each provider's status honestly,
+/// enriches with DuckDuckGo instant answers, caches recent queries, and
+/// (when an AI key is configured) generates a cited answer.
+///
+/// Upstream providers may rate-limit or block requests at any time; the
+/// engine skips unavailable providers and never fabricates results.
 pub struct NeelSearchEngine {
     /// 0 = unlimited (default — no limit for fetching). >0 caps results.
     limit: usize,
@@ -42,6 +46,8 @@ pub struct SearchResponse {
     pub query: String,
     pub count: usize,
     pub results: Vec<SearchResult>,
+    /// Per-provider outcome: `ok`, `empty`, or `error` (with the reason).
+    pub providers: BTreeMap<String, ProviderStatus>,
     pub answer: Option<Answer>,
     pub instant: Option<InstantAnswer>,
 }
@@ -105,91 +111,109 @@ impl NeelSearchEngine {
         self
     }
 
-    /// Scrape results only (no AI call). Unlimited by default.
-    pub fn search(&self, query: &str) -> Result<Vec<SearchResult>, String> {
-        let mut results = search::web_search(query)?;
+    fn scrape(
+        &self,
+        query: &str,
+    ) -> Result<(Vec<SearchResult>, BTreeMap<String, ProviderStatus>), String> {
+        let outcome = search::web_search_detailed(query)?;
+        let mut results = outcome.results;
+        let mut providers = outcome.providers;
         if self.limit > 0 {
             results.truncate(self.limit);
+            // Recompute contribution counts for the truncated list while
+            // keeping each provider's ok/empty/error status and error detail.
+            for p in providers.values_mut() {
+                p.count = 0;
+            }
+            for r in &results {
+                if let Some(p) = providers.get_mut(&r.engine) {
+                    p.count += 1;
+                }
+            }
         }
-        Ok(results)
+        Ok((results, providers))
+    }
+
+    /// Scrape results only (no AI call). Unlimited by default.
+    pub fn search(&self, query: &str) -> Result<Vec<SearchResult>, String> {
+        self.scrape(query).map(|(results, _)| results)
     }
 
     /// Scrape + optional AI answer + instant answer. Cached for CACHE_TTL.
     pub fn ask(&self, query: &str) -> Result<SearchResponse, String> {
-        stats::SEARCHES.fetch_add(1, Ordering::Relaxed);
-        let key = format!("{}|{}", self.limit, query.trim().to_lowercase());
-
-        if let Some(ttl) = cache_ttl() {
-            if let Ok(map) = search_cache().lock() {
-                if let Some((at, resp)) = map.get(&key) {
-                    if at.elapsed() < ttl {
-                        stats::CACHE_HITS.fetch_add(1, Ordering::Relaxed);
-                        return Ok((**resp).clone());
-                    }
-                }
-            }
-        }
-
-        let results = self.search(query)?;
-        let answer = ai::summarize(query, &results)
-            .map(|(text, provider)| Answer { text, provider });
-        let instant = search::instant_answer(&search::agent(), query)
-            .map(|(text, url)| InstantAnswer { text, url });
-        let resp = SearchResponse {
-            query: query.to_string(),
-            count: results.len(),
-            results,
-            answer,
-            instant,
-        };
-
-        if let Some(ttl) = cache_ttl() {
-            if let Ok(mut map) = search_cache().lock() {
-                if map.len() > 512 {
-                    map.retain(|_, (at, _)| at.elapsed() < ttl);
-                }
-                map.insert(key, (Clock::now(), Arc::new(resp.clone())));
-            }
-        }
-        Ok(resp)
+        self.ask_internal(query, 0)
     }
 
     /// Deep mode: like [`ask`](Self::ask), but also fetches the full readable
     /// text of the top `deep` results (max 10) in parallel and feeds excerpts
     /// into the AI prompt.
     pub fn ask_deep(&self, query: &str, deep: usize) -> Result<SearchResponse, String> {
+        self.ask_internal(query, deep.min(10))
+    }
+
+    fn ask_internal(&self, query: &str, deep: usize) -> Result<SearchResponse, String> {
         stats::SEARCHES.fetch_add(1, Ordering::Relaxed);
-        let results = self.search(query)?;
-        let n = deep.min(10).min(results.len());
-
-        let mut handles = Vec::new();
-        for (idx, r) in results.iter().take(n).enumerate() {
-            let url = r.url.clone();
-            handles.push(std::thread::spawn(move || {
-                let agent = search::agent();
-                (idx, search::fetch_page(&agent, &url).ok())
-            }));
+        let query = query.trim();
+        if query.is_empty() {
+            return Err("empty query".to_string());
         }
+        let key = format!("{}|{}|{}", self.limit, deep, query.to_lowercase());
 
-        let mut pages: Vec<(usize, PageContent)> = Vec::new();
-        for h in handles {
-            if let Ok((idx, Some(page))) = h.join() {
-                pages.push((idx, page));
+        if let Some(ttl) = cache_ttl() {
+            if let Ok(mut map) = search_cache().lock() {
+                if let Some((at, resp)) = map.get(&key) {
+                    if at.elapsed() < ttl {
+                        stats::CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+                        let mut resp = (**resp).clone();
+                        resp.query = query.to_string();
+                        return Ok(resp);
+                    }
+                    map.remove(&key);
+                }
             }
         }
-        pages.sort_by_key(|(idx, _)| *idx);
 
-        let max_chars = deep_page_chars();
+        // Start the instant-answer lookup concurrently with web scraping.
+        let instant_q = query.to_string();
+        let instant_handle =
+            std::thread::spawn(move || search::instant_answer(search::agent(), &instant_q));
+
+        let (results, providers) = match self.scrape(query) {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = instant_handle.join();
+                return Err(e);
+            }
+        };
+
         let mut extra = String::new();
-        for (idx, page) in &pages {
-            let excerpt: String = page.text.chars().take(max_chars).collect();
-            extra.push_str(&format!(
-                "--- Full page [{}] {} ({})\n{}\n\n",
-                idx + 1,
-                page.title,
-                page.url,
-                excerpt
-            ));
+        if deep > 0 {
+            let n = deep.min(results.len());
+            let mut handles = Vec::with_capacity(n);
+            for (idx, r) in results.iter().take(n).enumerate() {
+                let url = r.url.clone();
+                handles.push(std::thread::spawn(move || {
+                    (idx, search::fetch_page(search::agent(), &url).ok())
+                }));
+            }
+            let mut pages: Vec<(usize, PageContent)> = Vec::new();
+            for h in handles {
+                if let Ok((idx, Some(page))) = h.join() {
+                    pages.push((idx, page));
+                }
+            }
+            pages.sort_by_key(|(idx, _)| *idx);
+            let max_chars = deep_page_chars();
+            for (idx, page) in &pages {
+                let excerpt: String = page.text.chars().take(max_chars).collect();
+                extra.push_str(&format!(
+                    "--- Full page [{}] {} ({})\n{}\n\n",
+                    idx + 1,
+                    page.title,
+                    page.url,
+                    excerpt
+                ));
+            }
         }
 
         let answer = if extra.is_empty() {
@@ -198,20 +222,48 @@ impl NeelSearchEngine {
             ai::summarize_with_context(query, &results, &extra)
         }
         .map(|(text, provider)| Answer { text, provider });
-        let instant = search::instant_answer(&search::agent(), query)
+        let instant = instant_handle
+            .join()
+            .ok()
+            .flatten()
             .map(|(text, url)| InstantAnswer { text, url });
 
-        Ok(SearchResponse {
+        let resp = SearchResponse {
             query: query.to_string(),
             count: results.len(),
             results,
+            providers,
             answer,
             instant,
-        })
+        };
+
+        if let Some(ttl) = cache_ttl() {
+            if let Ok(mut map) = search_cache().lock() {
+                if map.len() >= 512 {
+                    map.retain(|_, (at, _)| at.elapsed() < ttl);
+                    while map.len() >= 512 {
+                        let oldest = map
+                            .iter()
+                            .min_by_key(|(_, (at, _))| *at)
+                            .map(|(k, _)| k.clone());
+                        match oldest {
+                            Some(k) => {
+                                map.remove(&k);
+                            }
+                            None => break,
+                        }
+                    }
+                }
+                map.insert(key, (Clock::now(), Arc::new(resp.clone())));
+            }
+        }
+        Ok(resp)
     }
 
-    /// Fetch the full readable text of any page — no length limit.
+    /// Fetch the full readable text of any page. Bodies are capped at
+    /// MAX_PAGE_BYTES (default 5 MiB) for memory safety; `truncated` reports
+    /// when the cap was hit. Set MAX_PAGE_BYTES=0 to disable the cap.
     pub fn page(&self, url: &str) -> Result<PageContent, String> {
-        search::fetch_page(&search::agent(), url)
+        search::fetch_page(search::agent(), url)
     }
 }

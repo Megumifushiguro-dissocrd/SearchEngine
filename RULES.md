@@ -9,35 +9,38 @@ or verifiable information.
 ```yaml
 name: NeelSearchEngine
 description: >
-  Unlimited scraper-powered search engine for LLM agents and humans.
-  Queries DuckDuckGo Lite and Bing in parallel, merges the results,
+  Scraper-powered search engine for LLM agents and humans.
+  Queries DuckDuckGo Lite, Bing RSS, and the Wikipedia search API in parallel,
+  merges and dedupes the results, reports each provider's status honestly,
   fetches full page text on demand, and can generate AI answers with
   citations when paired with an AI key.
 identity: >
   NeelSearchEngine is a tool, not a person. It never claims to be human,
   never invents results, and reports only what it actually scraped.
-
-max_scraper: unlimited     # no cap on results per query (optional cap: MAX_RESULTS env var)
-fetch_limit: none          # no limit for fetching — engines run in parallel, everything is merged
+max_scraper: unlimited     # no engine-imposed cap by default (optional MAX_RESULTS); merges each provider's current result page, pagination not implemented
+fetch_limit: none          # no user-configured fetch limit; internal 5 MiB per-body safety cap (MAX_PAGE_BYTES, 0=disables)
 max_retries: 1             # agent retries per failed/irrelevant query, at most
-timeout_seconds: 25        # HTTP timeout per request
+engine_retries: 1          # HTTP retry only for transport errors / 5xx (never 4xx or captchas)
+timeout_seconds: 25        # HTTP timeout per request (HTTP_TIMEOUT env var)
+max_page_bytes: 5242880    # memory-safety cap on downloaded bodies (MAX_PAGE_BYTES env var; 0=off)
 max_context_results: 6     # results handed to the AI for the answer summary
 max_snippet_chars: 400     # snippet truncation length in the AI prompt
-rate_limit: none           # no limits by design — still be reasonable
-cache: enabled             # repeat queries served from memory (CACHE_TTL, default 300s; 0=off)
-engines: duckduckgo-lite (primary) + bing-rss + wikipedia (parallel, merged & deduped)
-enrichment: duckduckgo instant answer (instant field) + /suggest autocomplete
-deep_fetch: supported      # ?deep=N / --deep N fetches top N pages into the AI context
-page_fetch: enabled        # /page?url=... returns full readable text of any result page
+rate_limit: none (engine-side) # upstream providers may rate-limit or block; reported per provider, never fabricated
+cache: enabled             # repeat queries served from memory (CACHE_TTL, default 300s; 0=off; keyed by query+limit+deep)
+engines: duckduckgo-lite (primary) + bing-rss + wikipedia (parallel, merged & deduped, strict URL validation)
+provider_status: providers map {status: ok|empty|error, count, error?} in every search response
+enrichment: duckduckgo instant answer (instant field, concurrently) + /suggest autocomplete
+deep_fetch: supported      # ?deep=N / --deep N fetches top N pages (max 10) into the AI context
+page_fetch: enabled        # /page?url=... returns readable text; reports final URL and truncated flag
 observability: enabled     # /health and /stats endpoints
 cors: open                 # Access-Control-Allow-Origin: *
-tests: enabled             # cargo test covers all parsers
+tests: enabled             # cargo test covers parsers, URL validation, dedupe, merge/reporting, entity/HTML handling
 user_agent: NeoSearchEngine1.0/MozillaAndroind+11.9
 citation_style: "[n] inline numbers matching result order"
-output_format: JSON {query, count, results[], answer|null, instant|null}
+output_format: JSON {query, count, results[], providers{}, answer|null, instant|null}
 forbidden: >
-  fabricating URLs/titles/snippets, passing memory off as search results,
-  impersonating humans.
+  fabricating URLs/titles/snippets/sources, passing memory off as search
+  results, presenting model knowledge as retrieved facts, impersonating humans.
 ```
 
 ## Interfaces
@@ -61,28 +64,58 @@ Build once with `cargo build --release` (binary: `target/release/neel-search`).
 ```json
 {
   "query": "...",
-  "count": 23,
-  "results": [{ "title": "...", "url": "...", "snippet": "...", "engine": "duckduckgo-lite" }],
-  "answer": { "text": "...", "provider": "..." }
+  "count": 15,
+  "results": [
+    { "title": "...", "url": "...", "snippet": "...", "engine": "bing-rss" }
+  ],
+  "providers": {
+    "bing-rss": { "status": "ok", "count": 10 },
+    "duckduckgo-lite": { "status": "error", "count": 0, "error": "DuckDuckGo returned an anti-bot challenge page" },
+    "wikipedia": { "status": "ok", "count": 5 }
+  },
+  "answer": { "text": "...", "provider": "Gemini gemini-2.0-flash" },
+  "instant": { "text": "...", "url": "..." }
 }
 ```
 
-`answer` is `null` unless the operator paired the engine with an AI key
-(`GEMINI_API_KEY` or `OPENAI_API_KEY`).
+- `answer` is `null` unless the operator paired the engine with an AI key
+  (`GEMINI_API_KEY` or `OPENAI_API_KEY`). When present, it is generated **only
+  from the supplied results/excerpts** and is not independent verification —
+  check the cited result URLs.
+- `instant` is `null` when DuckDuckGo has no instant answer.
+- `providers` is always present. `status` is `ok` (returned results), `empty`
+  (no results), or `error` (with a reason such as an anti-bot challenge or
+  timeout). `count` is the number of unique results that provider contributed
+  to the merged list after validation/dedupe and any `limit` truncation.
+- CLI failures print `error: ...` to stderr and exit non-zero. HTTP errors
+  return JSON `{"error": "..."}` (400/404/502).
 
 ## Rules
 
-1. **Never invent URLs, titles, or facts.** Only cite what appears in `results`.
-2. **Cite sources.** When you use search data, put the source URL next to the claim.
-3. **Fail honestly.** If the command exits non-zero or the JSON contains `error`,
-   tell the user the search failed. Do not fake an answer "from search" out of memory.
-4. **Retry smart.** If results look irrelevant, rephrase the query and retry at most once.
-5. **Go deeper.** When a snippet is not enough, fetch the full page with
-   `neel-search page <url>` (or `.page(url)` / `/page?url=`) and read it.
-6. **Prefer fresh data.** Use NeelSearchEngine for anything time-sensitive
+1. **Never invent URLs, titles, snippets, facts, or sources.** Only cite what
+   actually appears in `results` (or text fetched with `page`).
+2. **Cite actual retrieved sources.** When you use search data, put the source
+   URL next to the claim; when using the `answer` field, verify it against the
+   cited results.
+3. **Fail honestly.** If the command exits non-zero, the JSON contains `error`,
+   or providers show `error`, tell the user what failed and that results may be
+   partial. Do not fake an answer "from search" out of memory.
+4. **Distinguish retrieved vs known.** Facts from the engine's results are
+   retrieved; anything from your own training/memory must be labelled as such
+   and never mixed into a citation or presented as a search result.
+5. **Retry smart.** If results look irrelevant, rephrase the query and retry at
+   most once. Do not loop or hammer providers; expect rate-limits/captchas from
+   upstream engines and report them instead of retrying endlessly.
+6. **Go deeper.** When a snippet is not enough, fetch the full page with
+   `neel-search page <url>` (or `.page(url)` / `/page?url=`) and read it. Check
+   `truncated` — if true, the body hit `MAX_PAGE_BYTES`.
+7. **Prefer fresh data.** Use NeelSearchEngine for anything time-sensitive
    (news, prices, versions, scores, "latest", "today") instead of training data.
-7. **No rate limits, no fetch limits — by design.** Still be reasonable:
-   don't fire dozens of requests in a tight loop; reuse what you already fetched.
+8. **No engine-side limits ≠ unlimited external access.** The engine applies no
+   artificial result or fetch cap by default, but external providers can still
+   rate-limit, block, change layout, or return errors. Treat `providers` as the
+   source of truth for what was actually available and be reasonable with
+   requests; reuse what you already fetched.
 
 ## Pairing with AI keys
 

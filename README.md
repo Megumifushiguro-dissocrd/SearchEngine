@@ -1,25 +1,30 @@
 # ⚡ NeelSearchEngine
 
-An **unlimited, scraper-powered search engine** written in Rust — built for
-humans *and* AI agents. It queries **DuckDuckGo Lite** (phone-friendly, plain
-HTML) and **Bing RSS in parallel**, merges everything, and can fetch the full
-readable text of any result page. Pair it with an AI key and it answers with
-citations too.
+A **scraper-powered search engine** written in Rust — built for humans *and*
+AI agents. It queries **DuckDuckGo Lite** (phone-friendly, plain HTML),
+**Bing RSS**, and the **Wikipedia search API** in parallel, validates and
+merges/dedupes the results, reports each provider's status honestly, and can
+fetch the full readable text of any result page. Pair it with an AI key and it
+answers with citations too.
 
-No API keys needed for searching. No browser. No rate limits. No fetch limits.
+No API keys are needed for searching. No browser. No engine-side result cap or
+page-fetch limit by default — though **upstream providers may rate-limit or
+block requests at any time**; the engine skips unavailable providers, reports
+why in the `providers` map, and never fabricates results.
 
 ## Features
 
-- 🔎 **Multi-source scraping** — DuckDuckGo Lite (primary) + Bing RSS + Wikipedia API, queried in parallel and merged/deduped
-- ✨ **Enrichment** — DuckDuckGo instant answers (`instant` field) + autocomplete suggestions (`/suggest`)
-- ♾️ **No limits** — unlimited results per query, unlimited page fetching
-- 📄 **Page fetcher** — `GET /page?url=...` returns the full readable text of any page (scripts/styles stripped)
-- 🕳️ **Deep mode** — `?deep=N` / `--deep N` fetches the top N result pages and feeds excerpts to the AI
-- ⚡ **In-memory cache** — repeat queries answered instantly (`CACHE_TTL`, default 300s)
-- 🤖 **AI answers** — optional cited summaries via Google Gemini or any OpenAI-compatible API
-- 🧩 **Everything interfaces** — web UI, JSON API (CORS-open), CLI, Rust library, Python wrapper
-- 🧪 **Unit tests** — `cargo test` covers every parser
-- 🪶 **Tiny stack** — `tiny_http` + `ureq` + `scraper`, single static binary, no database
+- 🔎 **Multi-source scraping** — DuckDuckGo Lite (primary) + Bing RSS + Wikipedia API, queried in parallel, merged/deduped by normalized URL, with strict URL validation and per-result `engine` labels
+- 🩺 **Honest provider status** — every search response includes `providers: {name: {status, count, error?}}` (`ok` / `empty` / `error`), including anti-bot challenge detection for DuckDuckGo
+- ✨ **Enrichment** — DuckDuckGo instant answers (`instant` field) + autocomplete suggestions (`/suggest`), fetched concurrently with web results
+- ♾️ **No artificial limits** — no engine-imposed result cap by default (optional `MAX_RESULTS`); each provider's current result page is merged (~10 Bing, ~10 DuckDuckGo, 5 Wikipedia; pagination is not implemented). Full page fetching works for any length, with a 5 MiB body safety cap (`MAX_PAGE_BYTES=0` disables it)
+- 📄 **Page fetcher** — `GET /page?url=...` returns JSON `{url, title, text, truncated}` with scripts/styles stripped, redirects followed, and final URL reported
+- 🕳️ **Deep mode** — `?deep=N` / `--deep N` fetches the top N result pages (max 10) in parallel and feeds excerpts to the AI
+- ⚡ **In-memory cache** — repeat queries answered instantly (`CACHE_TTL`, default 300s; keyed by query + limit + deep mode; bounded to 512 entries)
+- 🤖 **AI answers** — optional cited summaries via Google Gemini or any OpenAI-compatible API; prompt restricts answers to retrieved sources and disclaims outside knowledge
+- 🧩 **Every interface** — web UI, JSON API (CORS-open), CLI, Rust library, Python wrapper
+- 🧪 **Unit tests** — `cargo test` covers parsers, URL validation, dedupe, provider merge/reporting, and HTML/entity handling
+- 🪶 **Tiny stack** — `tiny_http` + `ureq` + `scraper`, single stripped binary, no database
 
 ## Quick start
 
@@ -38,13 +43,15 @@ cargo build --release
 | `MAX_RESULTS` | Optional cap on results per query (`max_scraper` is unlimited without it) | unlimited |
 | `CACHE_TTL` | Seconds to cache repeated queries (`0` disables cache) | `300` |
 | `DEEP_PAGE_CHARS` | Chars of each page included in deep-mode AI context | `4000` |
+| `HTTP_TIMEOUT` | Per-request HTTP timeout in seconds (connect timeout is min(10, this)) | `25` |
+| `MAX_PAGE_BYTES` | Byte cap on downloaded page/search bodies (`0` disables the cap) | `5242880` (5 MiB) |
 | `GEMINI_API_KEY` | Enable Gemini answers | — |
 | `GEMINI_MODEL` | Gemini model name | `gemini-2.0-flash` |
 | `OPENAI_API_KEY` | Enable OpenAI-compatible answers | — |
 | `OPENAI_MODEL` | Model name | `gpt-4o-mini` |
 | `OPENAI_BASE_URL` | Base URL for OpenAI-compatible APIs | `https://api.openai.com/v1` |
 
-If no key is set, the engine still works — it just returns scraped results
+If no AI key is set, the engine still works — it just returns scraped results
 without the AI answer box.
 
 ## Endpoints
@@ -53,13 +60,26 @@ without the AI answer box.
 |---|---|
 | `GET /` | Search page |
 | `GET /search?q=...` | HTML results + AI answer (supports `&deep=N`) |
-| `GET /api/search?q=...` | JSON results + AI answer + instant answer (supports `&deep=N&limit=N`) |
-| `GET /page?url=...` | JSON `{url, title, text}` — full readable text of any page |
-| `GET /suggest?q=...` | JSON autocomplete suggestions |
+| `GET /api/search?q=...` | JSON `{query, count, results[], providers{}, answer, instant}` (supports `&deep=N&limit=N`) |
+| `GET /page?url=...` | JSON `{url, title, text, truncated}` — readable text of any page |
+| `GET /suggest?q=...` | JSON `{query, suggestions[]}` |
 | `GET /health` | `{status, version, ai_enabled}` |
 | `GET /stats` | `{uptime_seconds, requests, searches, cache_hits, ...}` |
 
-All API responses are CORS-open (`Access-Control-Allow-Origin: *`) for easy browser/app use.
+All API responses are CORS-open (`Access-Control-Allow-Origin: *`) for easy
+browser/app use. Errors are JSON `{"error": "..."}` with appropriate status
+codes (400 for missing/invalid input, 404 for unknown routes, 502 when all
+search providers or the target page fail).
+
+`providers` example:
+
+```json
+{
+  "bing-rss": { "status": "ok", "count": 10 },
+  "duckduckgo-lite": { "status": "error", "count": 0, "error": "DuckDuckGo returned an anti-bot challenge page" },
+  "wikipedia": { "status": "ok", "count": 5 }
+}
+```
 
 ## Use it from your AI/LLM
 
@@ -69,8 +89,10 @@ Instead of `import SearchBot`, it's **`import NeelSearchEngine`**:
 from neelsearch import NeelSearchEngine
 
 engine = NeelSearchEngine()
-data = engine.search("latest Rust release")        # unlimited results
-page = engine.page(data["results"][0]["url"])      # full page text, no limits
+data = engine.search("latest Rust release")        # unlimited results by default
+print(data["providers"])                           # honest per-provider status
+data = engine.search("latest Rust release", deep=3)  # optional deep fetch into AI context
+page = engine.page(data["results"][0]["url"])      # readable page text
 ```
 
 ```rust
@@ -82,27 +104,39 @@ let page = NeelSearchEngine::new().page("https://example.com")?;
 📜 See [RULES.md](RULES.md) for the identity/config block and the rules AI
 agents should follow. Users may pair it with their own AI keys
 (`GEMINI_API_KEY` / `OPENAI_API_KEY`) for automatic cited answers.
-**No limits are applied — fetching has no cap.**
 
 ## How it works
 
 1. `src/search.rs` queries `lite.duckduckgo.com/lite/`,
-   `bing.com/search?format=rss` and `en.wikipedia.org/w/api.php` **in parallel
-   threads**, parses titles/links/snippets, merges and dedupes — unlimited results.
-2. It also implements the page fetcher (raw HTML → readable text), the
-   DuckDuckGo instant-answer lookup and autocomplete suggestions.
-3. `src/ai.rs` packs the top results (plus deep-mode page excerpts) into a
-   prompt and asks Gemini (or an OpenAI-compatible endpoint) for a cited answer.
-4. `src/lib.rs` exposes everything as `NeelSearchEngine` with an in-memory
-   TTL cache, `neelsearch.py` wraps it for Python, `src/main.rs` wires the
-   CLI + server (HTML UI, JSON API, CORS, `/suggest`, `/stats`, `/health`).
-   `cargo test` covers every parser.
+   `www.bing.com/search?format=rss`, and `en.wikipedia.org/w/api.php` **in
+   parallel threads** through one shared `ureq` agent (25s timeout, single
+   retry only for transport errors/5xx). It parses titles, links, and snippets,
+   validates every URL (http/https + host), merges and dedupes by normalized
+   URL, and reports each provider's status. DuckDuckGo anti-bot challenge pages
+   are detected and reported as provider errors instead of silently returning
+   nothing.
+2. It also implements the page fetcher (raw HTML → readable text, lossy UTF-8,
+   byte cap with `truncated` flag), the DuckDuckGo instant-answer lookup, and
+   autocomplete suggestions.
+3. `src/lib.rs` exposes everything as `NeelSearchEngine` with an in-memory TTL
+   cache and concurrency (search providers, instant answer, and deep page
+   fetches run in parallel). `src/ai.rs` packs the top results (plus deep-mode
+   page excerpts) into a prompt and asks Gemini (or an OpenAI-compatible
+   endpoint) for a cited answer restricted to the supplied sources.
+4. `neelsearch.py` wraps the CLI for Python, and `src/main.rs` wires the CLI +
+   server (HTML UI, JSON API, CORS, `/suggest`, `/stats`, `/health`).
 
 ## Disclaimer
 
 This is a hobby scraper. Be polite: don't hammer search engines with rapid
 fire, and respect their terms of service. Scraped layouts can change at any
-time — that's the nature of scraping.
+time, and search providers routinely rate-limit, captcha, or block automated
+requests (for example, DuckDuckGo Lite may serve an anti-bot challenge page to
+this engine's user agent). When that happens the engine reports that provider
+as `error` in `providers` and returns only real results from providers that
+succeeded — "unlimited" describes the engine's own lack of artificial caps, not
+a guarantee that external providers will serve unlimited requests. The engine
+also does not paginate: it merges each provider's current first page of results.
 
 ## License
 

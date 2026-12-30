@@ -69,7 +69,7 @@ pub fn home_page(ai_on: bool) -> String {
     <button type="submit">Search</button>
   </form>
   {badge}
-  <footer>DuckDuckGo Lite + Bing in parallel &middot; no fetch limits &middot; optional AI summarization</footer>
+  <footer>DuckDuckGo Lite + Bing RSS + Wikipedia in parallel &middot; merged &amp; deduped &middot; upstream providers may rate-limit &middot; optional AI summarization</footer>
 </main>"#
     );
     page("NeelSearchEngine", &body)
@@ -137,7 +137,7 @@ pub fn search_page(
 
     body.push_str(
         r#"
-  <footer>Scraped live &middot; no cookies, no tracking &middot; APIs: /api/search?q=... &amp; /page?url=...</footer>
+  <footer>Scraped live &middot; no cookies, no tracking &middot; upstream providers may rate-limit or block &middot; APIs: /api/search?q=... &amp; /page?url=...</footer>
 </main>"#,
     );
 

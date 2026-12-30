@@ -62,3 +62,47 @@ User directives: use DuckDuckGo **Lite** (not html.duckduckgo.com — breaks on 
 - [phone] Live test: "python programming language" → **17 merged results** (10 DDG Lite + 3 Bing RSS + 4 Wikipedia) + instant answer. ✅
 - [phone] Rebuilt release (1m19s), killed old server, restarted new binary.
 - [repo] Updated README.md + RULES.md + this log; committed and pushed to `SearchEngine`.
+
+## Session 4 — full audit, reliability fixes, docs accuracy (2026-12-30, ~06:35–07:40)
+
+User directive: audit the whole repository (verify providers, fix/improve, make RULES.md match reality, run full test suite + release build + real CLI/HTTP verification, report honestly).
+
+- [repo] Inspected all files before editing: `Cargo.toml`, `Cargo.lock`, `README.md`, `RULES.md`, `ACTIVITY.md`, `.gitignore`, `neelsearch.py`, and every `src/*.rs` (`main.rs`, `lib.rs`, `search.rs`, `ai.rs`, `render.rs`, `util.rs`, `stats.rs`).
+- [phone] Baseline provider probes with UA `NeoSearchEngine1.0/MozillaAndroind+11.9`:
+  - DuckDuckGo Lite returned an **anti-bot challenge** page on two probes (0 result links, `anomaly`/`challenge` markers, ~24 KB) — intermittent: a later probe for `python programming language` returned 10 result links, a following probe for `rust release` returned 0 links / 80 challenge markers.
+  - Bing RSS: 10 `<item>` entries on every probe.
+  - Wikipedia API (`srlimit=5`): 5 results on every probe.
+  - Conclusion: provider availability is volatile; engine must report partial failures honestly, not fabricate.
+- [phone] `src/search.rs` hardened:
+  - Added `ProviderStatus` + `WebSearchOutcome` + `web_search_detailed()`; every response reports per-provider `status` (`ok`/`empty`/`error`), `count`, optional `error`.
+  - Detect DuckDuckGo anti-bot challenge page (`anomaly`/`challenge`) and report it as a provider error when no results parsed.
+  - Strict `is_valid_http_url()` (case-insensitive scheme, host required, reject whitespace/control/backslash/quotes/angle brackets); applied to results, instant-answer URLs, page fetch.
+  - Shared `OnceLock<ureq::Agent>` with `HTTP_TIMEOUT` (default 25s, connect min(10, timeout)); single retry only for transport/5xx with 250 ms backoff (never 4xx).
+  - Response bodies decoded lossily UTF-8 with `MAX_PAGE_BYTES` memory-safety cap (default 5 MiB, `0`=off); `PageContent` gains `truncated` bool and reports final redirected URL.
+  - Row-aware DuckDuckGo Lite parsing keeps snippets aligned when a result has no snippet (fallback to index pairing for bare fragments); Wikipedia URL encoding keeps `/ : , ' ( )`; dedupe keeps query strings and path case while stripping `www.`, fragment and trailing path slash.
+  - Fixed `readable_text()` leaking raw `<style>`/`<script>`/incomplete-tag text when a capped page ends before the closing tag; added boundary-aware script/style detection (`raw_text_block_end`) and regression test.
+  - Added tests for missing-snippet alignment, strict URL validation, query-slash dedupe, Wikipedia slash titles, unclosed script/style truncation.
+- [phone] `src/lib.rs`: `SearchResponse` now includes `providers`; unified `ask_internal()` cache key includes `limit|deep|trimmed-lowercase query` (deep results cached too), trims query/errors on empty, starts instant answer concurrently with web search, caches with 512-entry oldest-eviction, recomputes provider counts after `limit` truncation, keeps `search()`/`ask()`/`ask_deep()`/`page()` compatible.
+- [phone] `src/main.rs`: help/startup text now lists `HTTP_TIMEOUT`, `MAX_PAGE_BYTES`, honest page body cap/result limit wording; `url=` query values keep literal `+`; `/page` invalid URLs return 400 (not 502); JSON serialization errors return 500; updated shared agent call.
+- [phone] `src/util.rs`: allocation-free hex percent-encoding, single-pass HTML escaping, added `percent_decode_keep_plus()` + test.
+- [phone] `src/ai.rs`: prompt tightened — use ONLY supplied results/page excerpts, no own-knowledge facts, note conflicting sources, never invent URLs/titles/quotes/numbers, cite [n].
+- [phone] `src/render.rs`: footers now mention Wikipedia + upstream rate-limit/block honesty.
+- [phone] `neelsearch.py`: added optional `deep=` argument, docstrings include `providers`/`truncated`/honest limits, removed overclaims.
+- [repo] Docs updated to match reality: README/RULES now document Wikipedia, `providers` shape, `HTTP_TIMEOUT`, `MAX_PAGE_BYTES`, `truncated`, engine-side vs upstream limits, pagination not implemented, retrieved-vs-model-knowledge rule, retry-once cap, cache keys, accurate output format.
+- [repo] Version bumped `0.2.0` → `0.2.2` (Cargo.toml + Cargo.lock); `.gitignore` adds `__pycache__/`, `*.pyc`; removed accidentally tracked `__pycache__/neelsearch.cpython-312.pyc`.
+- [phone] Test/build results (all after final code edit):
+  - `cargo fmt --check` ✅
+  - `cargo check --locked` ✅
+  - `cargo test --locked` ✅ 22 unit tests + 1 doc test passed
+  - `cargo build --release --locked` ✅ (1m17s)
+- [phone] Real live verification (new 0.2.2 release binary):
+  - CLI `search "python programming language"` → 17 results (10 duckduckgo-lite + 3 bing-rss + 4 wikipedia) + instant answer, `providers` all ok, no bad URLs/empty titles.
+  - CLI `search "rust release"` → 21 results (10 + 7 + 4); `search "neel search engine"` → 25 results (10 + 10 + 5).
+  - `MAX_RESULTS=3` → `count=3`, provider counts sum to 3.
+  - `--deep 2` → valid response with `providers`, `instant`, `answer` keys (no AI key → `answer: null`).
+  - CLI `page "https://example.com"` → `{url,title,text,truncated:false}` title "Example Domain"; `MAX_PAGE_BYTES=200` → `truncated:true`, text has no raw `<style>`/`<script>` (fix retested); invalid URL exits 1 with clear error.
+  - Python wrapper (`from neelsearch import NeelSearchEngine`): `.search()`, `.search(deep=1)`, `.page()` all worked; no `__pycache__` left.
+  - HTTP (server restarted with new binary, 127.0.0.1:8080): `/health` ok version 0.2.2; `/api/search` returns full JSON; repeat query identical and `/stats` shows `cache_hits` increment; `&limit=3` and `&deep=1` respond 200; `/suggest` 200 JSON suggestions; `/page?url=https%3A%2F%2Fexample.com` 200; `?url=...%2Fa+b` preserved `+` (404 from target, 502 from proxy); missing q/url 400 JSON; invalid URL 400; unknown route 404; OPTIONS 204; `/search?q=...` HTML 200 with 17 result articles; `/` 200 mentions Wikipedia.
+  - Note: on one limited HTTP request Wikipedia briefly returned `empty` (upstream transient); subsequent requests were `ok`. DDG challenge error path covered by unit tests (`detects_ddg_challenge`, `merges_providers_without_fabricating`); direct probes confirmed challenge pages occur.
+- [phone] Server left running on http://127.0.0.1:8080 with new binary (PID 30047).
+- Remaining limitations: upstream captchas/rate limits are outside engine control (reported honestly); AI answer not live-tested because no AI key is configured; deep excerpts go only to AI prompt (not returned in JSON); HTML UI does not list per-provider errors (JSON `providers` does); no provider pagination (first result page per provider only); layouts can change.

@@ -72,16 +72,18 @@ fn build_prompt(question: &str, results: &[SearchResult], extra_context: &str) -
     };
     format!(
         "You are the answer generator behind a search engine. Answer the user's \
-         question directly and concisely (2-6 sentences) using ONLY the web search \
-         results below. Cite sources inline like [1], [2] matching the result \
-         numbers. If the results do not contain the answer, say so briefly.\n\n\
+         question directly and concisely (2-6 sentences) using ONLY the supplied \
+         web search results and live-fetched page excerpts below. Do not add \
+         facts from your own knowledge; if the sources conflict, say so; never \
+         invent URLs, titles, quotes, or numbers. Cite sources inline like \
+         [1], [2] matching the result numbers. If the sources do not contain \
+         the answer, say so briefly.\n\n\
          Question: {question}\n\nWeb search results:\n{context}{extra}"
     )
 }
 
 fn gemini_summarize(key: &str, prompt: &str) -> Option<(String, String)> {
-    let model =
-        std::env::var("GEMINI_MODEL").unwrap_or_else(|_| "gemini-2.0-flash".to_string());
+    let model = std::env::var("GEMINI_MODEL").unwrap_or_else(|_| "gemini-2.0-flash".to_string());
     let url = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
         model, key

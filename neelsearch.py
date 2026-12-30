@@ -11,14 +11,22 @@ code (or your LLM agent's code):
         print(r["title"], r["url"])
     if data["answer"]:
         print(data["answer"]["text"])
+    print(data["providers"])  # per-provider status (ok / empty / error)
 
-    # fetch the full readable text of any result page (no limits):
+    # optional deep mode: fetch the top N pages into the AI context
+    data = engine.search("latest Rust release", deep=3)
+
+    # fetch the full readable text of any result page
+    # (bodies are capped at MAX_PAGE_BYTES, default 5 MiB for phone safety):
     page = engine.page("https://example.com")
     print(page["text"][:500])
 
 Pair it with an AI key for automatic cited answers:
 
     export GEMINI_API_KEY=...      # or OPENAI_API_KEY=...
+
+Upstream search providers may rate-limit or block requests; the engine
+skips unavailable providers honestly and never invents results.
 """
 
 import json
@@ -28,7 +36,7 @@ from pathlib import Path
 
 
 class NeelSearchEngine:
-    """Unlimited scraper-powered search engine for humans and AI agents."""
+    """Scraper-powered search engine for humans and AI agents."""
 
     def __init__(self, binary: str | None = None, timeout: int = 90):
         self.binary = binary or shutil.which("neel-search") or self._find_local()
@@ -47,17 +55,20 @@ class NeelSearchEngine:
             "neel-search binary not found — run `cargo build --release` first"
         )
 
-    def search(self, query: str) -> dict:
-        """Return {"query", "count", "results", "answer"} — unlimited results."""
-        return self._run("search", query)
+    def search(self, query: str, deep: int = 0) -> dict:
+        """Return {"query", "count", "results", "providers", "answer", "instant"}."""
+        return self._run("search", query, deep=deep)
 
     def page(self, url: str) -> dict:
-        """Return {"url", "title", "text"} — full readable text of a page."""
+        """Return {"url", "title", "text", "truncated"} — readable page text."""
         return self._run("page", url)
 
-    def _run(self, mode: str, arg: str) -> dict:
+    def _run(self, mode: str, arg: str, deep: int = 0) -> dict:
+        args = [self.binary, mode, arg]
+        if mode == "search" and deep > 0:
+            args += ["--deep", str(min(deep, 10))]
         proc = subprocess.run(
-            [self.binary, mode, arg],
+            args,
             capture_output=True,
             text=True,
             timeout=self.timeout,
