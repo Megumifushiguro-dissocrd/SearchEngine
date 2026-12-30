@@ -554,3 +554,18 @@ dist/* with twine and verify `pip install NeelSearchEngine`.
   needs Cargo); x86_64/macOS/Windows users need CI-built wheels (not set up
   yet); next release requires a version bump (PyPI blocks re-uploads of the
   same version).
+- [repo] (~10:45) User asked for the long-term trusted-publishing setup.
+  Added `.github/workflows/publish.yml`: triggers on `v*` tag pushes +
+  manual `workflow_dispatch` (with `dry_run` input). Jobs: `test` (tag-vs-
+  pyproject version check, `cargo test --locked`, release build, Python
+  unittests) → `build` matrix (`ubuntu-latest` x86_64 wheel+sdist,
+  `ubuntu-24.04-arm` aarch64 wheel; PEP 503 name check; artifacts uploaded)
+  → `publish` (`pypa/gh-action-pypi-publish@release/v1`, `id-token: write`,
+  no token/password — OIDC trusted publishing; PEP 740 attestations on by
+  default). YAML validated. PUBLISHING.md: new section 4 (one-time PyPI
+  publisher setup + tag-release flow + dry run), sections renumbered, 2 new
+  troubleshooting rows (unknown publisher / duplicate-file errors).
+- [user] Pending on PyPI side (project → Manage → Publishing → add
+  publisher): Owner `Megumifushiguro-dissocrd`, repository `SearchEngine`,
+  workflow `publish.yml`, Environment empty. After that: Actions dry-run to
+  validate the pipeline, then first CI release (version bump → tag `v*`).

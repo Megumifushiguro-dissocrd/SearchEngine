@@ -49,7 +49,7 @@ macOS; build a wheel on/for that platform or publish a Rust sdist fallback.
 **Important:** build with the modern `build` toolchain in a venv. The distro
 python's setuptools (68.x) names artifacts after the raw metadata name
 (`NeelSearchEngine-*`) and does not normalize the wheel's internal
-`.dist-info` directory — PyPI **rejects** both with HTTP 400 (see section 5).
+`.dist-info` directory — PyPI **rejects** both with HTTP 400 (see section 6).
 The current setuptools normalizes filenames and `.dist-info` to
 `neelsearchengine-*` while keeping the `NeelSearchEngine` display name in
 metadata.
@@ -107,6 +107,7 @@ cd /root/projects/search-engine
 For a **new version**: bump `version` in `pyproject.toml` (and the Rust
 crates), `bash scripts/build_package.sh`, then upload as above. The build
 script fails loudly if artifact filenames are not PEP 503 normalized.
+(Easier: use the automated tag-release flow — section 4.)
 
 After the upload succeeds, verify from any machine:
 
@@ -117,7 +118,42 @@ neel-multishard --version
 python3 -c "from neelsearch import NeelSearchEngine; print(NeelSearchEngine)"
 ```
 
-## 4. Platform wheels / CI notes
+## 4. Trusted publishing via GitHub Actions (recommended, no token)
+
+The repo ships `.github/workflows/publish.yml`. On every `v*` tag push it
+runs the test suite (Rust + Python, with a tag-vs-version check), builds
+wheels for Linux x86_64 (`ubuntu-latest`) and Linux aarch64
+(`ubuntu-24.04-arm`) plus the sdist, and uploads everything to PyPI using
+OIDC **trusted publishing** — no API token is stored anywhere, and PEP 740
+attestations are generated automatically.
+
+**One-time setup on PyPI** (project page → **Manage** → **Publishing** →
+*Add a new publisher*, or
+<https://pypi.org/manage/project/NeelSearchEngine/settings/publishing/>):
+
+| PyPI field  | Value                                     |
+|-------------|-------------------------------------------|
+| Owner       | `Megumifushiguro-dissocrd`                |
+| Repository  | `SearchEngine`                            |
+| Workflow    | `publish.yml`                             |
+| Environment | *(leave empty — the workflow uses none)*  |
+
+**Releasing a new version:**
+
+1. Bump `version` in `pyproject.toml`, `Cargo.toml` and `Cargo.lock`,
+   commit, push to `main`.
+2. `git tag v<version> && git push origin v<version>` — the workflow builds
+   and publishes automatically.
+3. Verify: `pip install --upgrade NeelSearchEngine`.
+
+**Safe dry run** (no upload): Actions → *publish* → *Run workflow* →
+`dry_run: true`. A non-dry manual run for an already-published version fails
+on PyPI duplicate-file errors by design.
+
+Only Linux wheels are built; macOS/Windows users install from the sdist (needs
+Cargo) until more platform wheels join the matrix.
+
+## 5. Platform wheels / CI notes
 
 Only the current host platform is built locally. For broad PyPI coverage,
 build on each OS/architecture (Linux x86_64/aarch64, macOS, Windows) in CI
@@ -130,7 +166,7 @@ The wheel tag is controlled by `setup.py`; the default Linux tag is
 `GLIBC_2.34`). Override with `NEEL_WHEEL_PLAT=...` only if you have verified
 the target platform compatibility.
 
-## 5. Troubleshooting
+## 6. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -142,3 +178,5 @@ the target platform compatibility.
 | Upload `400 ... should contain the normalized project name 'neelsearchengine'` | Artifacts are named `NeelSearchEngine-*` (old setuptools). Rebuild via `scripts/build_package.sh` — current setuptools emits `neelsearchengine-*` filenames |
 | Upload `400 ... WHEEL not found at neelsearchengine-<version>.dist-info/WHEEL` | The wheel's internal `.dist-info` dir is not normalized (old setuptools). Renaming just the outer `.whl` file is **not** enough — rebuild with the modern toolchain |
 | `twine: command not found` / PEP 668 `externally-managed-environment` | System pip refuses installs; use a venv (`/tmp/opencode/twinevenv`) as shown in section 3 |
+| CI publish fails: `unknown publisher` / OIDC error | PyPI publisher config mismatch — must be Owner `Megumifushiguro-dissocrd`, repo `SearchEngine`, workflow `publish.yml`, Environment empty (see section 4) |
+| Manual CI run fails with duplicate-file errors | Expected for already-published versions; use `dry_run: true` for build-only tests or bump the version |
