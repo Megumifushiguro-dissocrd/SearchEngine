@@ -507,7 +507,8 @@ examples/native_multishard.sh --status
 | Problem | Fix |
 |---|---|
 | `cargo: command not found` | `export PATH="$HOME/.cargo/bin:$PATH"` (only needed for source installs/builds; prebuilt wheels bundle Rust binaries) |
-| `NeelSearchEngine` not found by pip | Not on PyPI yet: use `pip install .` from the checkout or install `dist/*.whl`; see [PUBLISHING.md](PUBLISHING.md) |
+| `cargo not found while building` on Termux/Android | No glibc wheel matches bionic libc: `pkg update && pkg install -y rust`, then `pip install NeelSearchEngine` again (0.2.6+ prints this fix automatically) |
+| `NeelSearchEngine` not found by pip | Published on PyPI since 0.2.2 — check `pip index versions NeelSearchEngine`; if your platform has no wheel, pip falls back to the sdist (needs Cargo). See [PUBLISHING.md](PUBLISHING.md) |
 | `neel-multishard binary not found` | Run `cargo build --release`; or set `NEEL_MULTISHARD_BIN=/path/to/neel-multishard` |
 | `neel-search binary not found` | Run `cargo build --release` |
 | Port 8080 busy | Start server with `PORT=8090 ./target/release/neel-search` and set `Url` to `http://127.0.0.1:8090` |

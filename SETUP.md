@@ -26,6 +26,13 @@ Prebuilt wheels bundle `neel-search` and `neel-multishard`; source installs
 need Rust/Cargo. See [PUBLISHING.md](PUBLISHING.md) for local wheel builds and
 PyPI publishing.
 
+**Termux/Android:** manylinux wheels never match bionic libc, so Termux
+always builds from source. One-time setup: `pkg update && pkg install -y rust`,
+then `pip install NeelSearchEngine` (a few minutes; produces a native
+`android_*` wheel). If a build later complains about the linker/clang:
+`pkg install -y binutils clang`. Since 0.2.6 the cargo-missing error prints
+these steps automatically.
+
 ### Option B — Cargo build from the repository
 
 ```bash

@@ -834,3 +834,54 @@ requests arrive, the system goes to sleep. "And now make the changes."
   killed subprocess left engine affinity at [7] — detected and RESTORED to
   0-7 (health ok afterwards). Live benchmark deferred until providers
   recover (session 5 precedent: 1.885s wall when healthy). Committed + pushed.
+
+## Session 13 — v0.2.6: platform-aware cargo-missing guidance (2026-12-30, ~16:00–16:40)
+
+User report: a second phone failed `pip install NeelSearchEngine` with
+"RuntimeError: cargo not found while building NeelSearchEngine ...
+failed-wheel-build-for-install".
+
+- [phone] Diagnosis: that phone runs an Android-userland Python (platform
+  tag `android_*`), so neither published glibc manylinux_2_34 wheel
+  (x86_64/aarch64) matches; pip correctly fell back to the sdist, whose
+  build compiles the Rust engine via cargo — and that phone has no Rust
+  toolchain. Not a package defect: the sdist path needs a one-time
+  `pkg install rust` (Termux) or rustup (Linux/macOS). The old error text
+  said none of this.
+- [repo] setup.py: new `_cargo_missing_message()` raised instead of the
+  one-line RuntimeError. Platform-aware guidance:
+    - Termux/Android detected via /data/data/com.termux, TERMUX_VERSION env,
+      or sysconfig.get_platform() containing "android" — the ANDROID USPACE
+      python, deliberately NOT platform.platform(), whose kernel string says
+      "android13" on glibc Ubuntu containers running on Android kernels and
+      would misroute them to Termux hints (verified on this phone:
+      `linux-aarch64` userland → rustup hint);
+    - Termux branch: `pkg update && pkg install -y rust` + retry (+
+      binutils/clang hint for linker issues);
+    - other branch: rustup one-liner + note that prebuilt wheels cover
+      glibc Linux only + CARGO=/path/to/cargo escape hatch.
+- [repo] Docs: README pip section (Termux paragraph), SETUP.md (Termux
+  subsection), PUBLISHING.md (troubleshooting row + bionic/manylinux note),
+  TUTORIAL.md (new Termux row; fixed the stale "Not on PyPI yet" row —
+  published since 0.2.2).
+- [repo] Version bumped to 0.2.6 (pyproject + Cargo + lock). 0.2.6 also
+  carries the post-0.2.5 server bind-conflict fix (friendly error, exit 1)
+  and the Session 10–12 logs.
+- [phone] Verification: py_compile OK; hint function exercised for both
+  branches (glibc userland → rustup hint; TERMUX_VERSION set → pkg hint);
+  cargo fmt --check ✓; cargo test --locked → 41 passed; wheel+sdist 0.2.6
+  built via .buildvenv (first attempt hit a transient isolated-backend
+  error; clean rebuild: neelsearchengine-0.2.6-py3-none-manylinux_2_34_
+  aarch64.whl, 2.9 MB); python3 -m unittest → 31 OK.
+- [repo] Committed, tagged v0.2.6, pushed; CI trusted publishing runs;
+  PyPI verification appended on completion.
+- [repo] (~16:50) Push initially rejected: the user had edited README.md on
+  GitHub (two commits: a "## Test" section with their own 10-shard/100-web
+  numbers — CPU 3.9%, RAM 23MB, 0 errors, ~1 min build — and a
+  "Fact: Tested mobile" phone list: Redmi 13C 5G, Vivo Y19, Galaxy A04e,
+  Galaxy A03, Redmi Note 7s, Redmi Note 13 5G). The v0.2.6 release commit
+  rebased cleanly on top (both sides' README sections intact). Their web
+  edit had accidentally replaced the "## License" heading and dropped the
+  "MIT" body line; the section was restored at the file end (trailing
+  whitespace cleaned, user content untouched) and folded into the release
+  commit before tagging. Tag v0.2.6 moved to the rebased commit; pushed.

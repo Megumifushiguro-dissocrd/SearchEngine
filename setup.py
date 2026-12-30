@@ -14,6 +14,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 
 from setuptools import Distribution, setup
@@ -28,6 +29,55 @@ ROOT = Path(__file__).resolve().parent
 BINARIES = ("neel-search", "neel-multishard")
 
 
+def _cargo_missing_message() -> str:
+    """Platform-aware guidance for the no-Cargo source-build failure.
+
+    Prebuilt wheels only cover glibc Linux (manylinux_2_34 x86_64/aarch64);
+    Android/Termux (bionic) and other platforms build from the sdist and
+    need a one-time Rust install. Say exactly that instead of a bare error.
+    """
+    lines = [
+        "cargo (the Rust toolchain) was not found while building NeelSearchEngine.",
+        "Prebuilt wheels cover glibc Linux only (manylinux_2_34 x86_64/aarch64);",
+        "Android/Termux and other platforms build from source and need Cargo once.",
+    ]
+    # Detect the ANDROID USPACE python (Termux: sysconfig platform
+    # "linux-android", /data/data/com.termux, TERMUX_VERSION env), not merely
+    # an Android kernel — glibc Ubuntu containers on Android kernels report
+    # "android" in platform.platform() but must get the generic rustup hint.
+    try:
+        plat = (sysconfig.get_platform() or "").lower()
+    except Exception:
+        plat = ""
+    termux = (
+        os.path.isdir("/data/data/com.termux")
+        or "android" in plat
+        or bool(os.environ.get("TERMUX_VERSION", "").strip())
+    )
+    if termux:
+        lines += [
+            "",
+            "Fix on Termux/Android (one-time, a couple of minutes):",
+            "    pkg update && pkg install -y rust",
+            "Then retry:  pip install NeelSearchEngine",
+            "(The build compiles native Android binaries into an android_* wheel.)",
+            "If a later build complains about the linker/clang: pkg install -y binutils clang",
+        ]
+    else:
+        lines += [
+            "",
+            "Fix on Linux/macOS (one-time):",
+            "    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh",
+            "Then retry the same pip install command — or install on a glibc Linux",
+            "x86_64/aarch64 (glibc >= 2.34) machine to use the prebuilt wheel directly.",
+        ]
+    lines += [
+        "",
+        "Already have Rust elsewhere? Set CARGO=/path/to/cargo and retry.",
+    ]
+    return "\n".join(lines)
+
+
 def _find_cargo() -> str:
     env = os.environ.get("CARGO", "").strip()
     if env:
@@ -38,10 +88,7 @@ def _find_cargo() -> str:
     candidate = Path.home() / ".cargo" / "bin" / "cargo"
     if candidate.exists():
         return str(candidate)
-    raise RuntimeError(
-        "cargo not found while building NeelSearchEngine. Install Rust (rustup) "
-        "or set CARGO=/path/to/cargo; prebuilt wheels do not need Cargo."
-    )
+    raise RuntimeError(_cargo_missing_message())
 
 
 def _cargo_target_dir() -> Path:

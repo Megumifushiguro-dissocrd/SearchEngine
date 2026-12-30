@@ -60,6 +60,12 @@ both Rust binaries, so prebuilt wheels need no Rust toolchain. See
 [PUBLISHING.md](PUBLISHING.md) for build/publish instructions (artifact
 filenames must be PEP 503 normalized — `neelsearchengine-*`).
 
+**Termux/Android:** prebuilt wheels are glibc-Linux only, so Termux builds
+from source once — install Rust first (`pkg update && pkg install -y rust`,
+a couple of minutes) and `pip install NeelSearchEngine` compiles native
+Android binaries into an `android_*` wheel. Since 0.2.6 a missing-Cargo
+build error prints these exact steps automatically.
+
 ## Quick start
 
 ```bash
@@ -287,7 +293,6 @@ Galaxy A03 (4/64)
 Redmi Note 7s (4/64)
 Redmi Note 13 5G (12+8/256)
 
+## License
 
-      
-
-
+MIT

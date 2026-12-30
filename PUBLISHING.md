@@ -164,7 +164,10 @@ Only the current host platform is built locally. For broad PyPI coverage,
 build on each OS/architecture (Linux x86_64/aarch64, macOS, Windows) in CI
 and upload all wheels + the sdist together. Users on a platform without a
 matching wheel will fall back to the sdist and need `cargo`/Rust installed
-unless you provide a wheel for them.
+unless you provide a wheel for them. CI currently publishes the two Linux
+wheels; Android/Termux (bionic libc, `android_*` tags) can never use
+manylinux wheels — its supported path is the sdist + `pkg install rust`
+native build, which the 0.2.6 error guidance points to.
 
 The wheel tag is controlled by `setup.py`; the default Linux tag is
 `manylinux_2_34_<arch>` for x86_64/aarch64 (binaries require at most
@@ -185,3 +188,4 @@ the target platform compatibility.
 | `twine: command not found` / PEP 668 `externally-managed-environment` | System pip refuses installs; use a venv (`/tmp/opencode/twinevenv`) as shown in section 3 |
 | CI publish fails: `unknown publisher` / OIDC error | PyPI publisher config mismatch — must be Owner `Megumifushiguro-dissocrd`, repo `SearchEngine`, workflow `publish.yml`, Environment `release` (see section 4); invisible characters copied into the form cause this too |
 | Manual CI run fails with duplicate-file errors | Expected for already-published versions; use `dry_run: true` for build-only tests or bump the version |
+| `RuntimeError: cargo not found while building NeelSearchEngine` | No compatible prebuilt wheel for that platform (wheels are glibc-Linux `manylinux_2_34` x86_64/aarch64 only) and Rust is missing. **Termux/Android:** `pkg update && pkg install -y rust`, then retry. **Linux/macOS:** install via rustup, or set `CARGO=/path/to/cargo`. Since 0.2.6 the error prints these steps itself |
