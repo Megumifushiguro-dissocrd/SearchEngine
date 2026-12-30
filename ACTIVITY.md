@@ -210,3 +210,101 @@ high-load and low-load search resource checks, and report logs/usage.
   fallback; LLM notifier tested with a mocked HTTP call only (no live LLM key
   configured); live benchmark query suffix changes the query text to bypass
   cache; `Directory` must be writable when `Indexed` is true.
+## Session 6 — MultiShard, SearchAfk import, named entries, RAM guard, on-device LLM setup (2026-12-30, ~08:15–08:35)
+
+User request: add `MultiShard` sharding (`Sharding: count`; 1 shard = 10
+searches with 10 MB, 2nd shard = 10 searches, more shards scalable/unlimited;
+idle shards sleep after some seconds), optional `MultiShard_log` (missing/empty
+must still run but store no logs), named multi entries (`Multi1_name`,
+`Description`, `Multi2_name`), `From SearchEngine Import SearchAfk` /
+`SearchAfk` import support, self-termination at 95% RAM, and user-focused
+on-device LLM setup docs matching NeelSearchEngine.
+
+- [repo] `neel_afk.py`:
+  - Added config keys `Sharding` (positive int or `unlimited`/`auto`/`0`,
+    validated), `MultiShard_log` (string, empty off), `MultiShard_sleep_after`
+    (default 30s), `MultiShard_capacity` (default 10 searches), 
+    `MultiShard_memory_mb` (default 10 MB), `Ram_limit_percent` (default 95),
+    `Description`, and `MultiN_name` / `MultiN_description` parsing.
+  - Added `RamLimitExceeded` and `_check_ram_limit`: controller snapshot/poll,
+    daemon run, status/llm-context/once/benchmark paths check memory and exit
+    code 137 with `ram_limit_reached` event; CPU policy restored by shutdown.
+  - Added new rules R11 (RAM guard) and R12 (shard policy), config exposure in
+    status/LLM context, updated sample config.
+- [repo] New `MultiShard.py` (~724 lines, stdlib only):
+  - `MultiShard.from_config(path|dict|AfkConfig)`; per-shard worker thread,
+    state (`sleeping`/`active`), `wake_count`, `sleep_count`, `jobs`, `errors`,
+    peak memory; idle watchdog shuts workers down after
+    `MultiShard_sleep_after`; next request wakes the shard.
+  - Enforces `MultiShard_capacity` (10) searches and `MultiShard_memory_mb`
+    (10 MB) result budget per shard; >10 searches spread across shards;
+    `Sharding: unlimited` grows pool to `ceil(queries / capacity)`; `merge`
+    dedupes results across queries and reports `shards_used`/`errors`.
+  - Named shards from `MultiN_name`/`MultiN_description`/`Description`;
+    optional JSONL log only when `MultiShard_log` non-empty; no file/directory
+    created when absent/empty; unwritable path sets `log_error` and keeps
+    running. CLI (`--status`, `--query` repeat, `--merge`, `--limit`,
+    `--deep`, `--sleep-after`) and RAM guard (exit 137).
+- [repo] New `SearchEngine.py`: exposes `from SearchEngine import SearchAfk`
+  and imports `MultiShard`/`NeelSearchEngine`; `SearchAfk` extends
+  `AfkController` with `status()`, `search()`, `search_many()`,
+  `shard_status()`, and closes the shard manager on shutdown.
+- [repo] New `example_ondevice_llm.py`: local OpenAI-compatible LLM example
+  using the same `afk_config.json` (`Url`, `Llm.Url`, `Llm.Model`,
+  `Llm.Api_key_env`, `Sharding`, `MultiShard_*`) via `SearchAfk` + LLM context;
+  `--no-llm` for search-only testing; forbids invented facts/URLs.
+- [repo] New `SETUP.md`: step-by-step setup for `neel-search`, `afk_config.json`
+  (all keys), AFK daemon, MultiShard/SearchAfk imports/CLI, on-device LLM
+  options (Ollama port 11434, llama.cpp port 8081, `OPENAI_BASE_URL` without
+  `/chat/completions` vs `Llm.Url` full `/v1/chat/completions`), verification and
+  troubleshooting.
+- [repo] Updated `README.md`, `AFK.md`, `RULES.md`, `afk_config.json` to match
+  implementation (MultiShard semantics, optional logs, named entries, RAM
+  guard exit 137, on-device LLM instructions, `SearchAfk`/`MultiShard` imports).
+- [repo] Added `test_multishard.py` (11 tests: config/named entries, Sharding
+  parsing, optional log off, shard wake/sleep/log events, no-log run, merge +
+  unlimited scaling, 11-query/2-shard spread, 10 MB budget guard, RAM limit in
+  MultiShard, `SearchAfk` import/search/status/shutdown, controller RAM guard).
+- [phone] `python3 -m unittest test_neel_afk test_multishard` → **27 tests OK**.
+  `/root/.cargo/bin/cargo test` → **22 unit + 1 doc test passed**.
+- [phone] Live MultiShard CLI with `afk_config.json` (server PID 30047,
+  http://127.0.0.1:8080): status showed `Sharding=2`,
+  `capacity=10`, `memory_limit_mb=10.0`, `sleep=30.0`, `ram_limit=95.0`,
+  `MultiShard_log=None`, named shards `alpha`/`beta` with descriptions.
+  Two-query live merge (`rust release`, `python release`, limit 3) returned 6
+  unique results across `shards_used=['alpha','beta']`, `errors=[]`, e.g.
+  `https://releases.rs/` (alpha), `https://www.python.org/downloads/latest/`
+  (beta). Live shard idle sleep/wake and optional log path verified earlier:
+  both shards `sleeping` after idle, wake on next search, events recorded in
+  `/tmp/opencode/ms_live/multishard.jsonl`; empty `MultiShard_log` produced
+  `None` with no log file.
+- [phone] Live `from SearchEngine import SearchAfk` run with temporary config
+  (`Sharding:"unlimited"`, sleep 0.5s, no log): initial named shards
+  `alpha`/`beta`; `search_many` returned 4 merged live results across both
+  shards with `errors=[]`; both shards entered `sleeping` after idle; status
+  `MultiShard_log=None`, `log_error=None`; `shutdown()` closed shards and
+  restored outputs `events.jsonl`, `index.json`, `llm_context.json`,
+  `status.json` in temp directory.
+- [phone] Live `example_ondevice_llm.py --no-llm` search: count 3,
+  shard `alpha`, providers `bing-rss ok/0`, `duckduckgo-lite ok/3`,
+  `wikipedia ok/0`, 3 real DuckDuckGo results, `error=None`.
+- [phone] On-device LLM path tested with a local mock OpenAI-compatible HTTP
+  server (`127.0.0.1:<ephemeral>`): `example_ondevice_llm.py` returned
+  `MOCK_ANSWER using only supplied search results.`, sent model `local-mock`,
+  2 messages with `search_results` in prompt. No real local LLM model is
+  installed in this environment, so real-model generation itself was not run.
+- [phone] RAM guard verified with temporary config `Ram_limit_percent=1.0`
+  (current usage ~62%): `neel_afk.py --status` printed `RAM usage 62.15% reached
+  limit 1.00% — terminating service after restoring policy` and exited **137**,
+  writing `ram_limit_reached` event; `MultiShard.py --status` printed
+  `RAM usage 62.12% reached limit 1.00% — shutting down MultiShard` and exited
+  **137**. Default remains 95%.
+- [phone] Server left running healthy (PID 30047, v0.2.2,
+  http://127.0.0.1:8080, `/health` ok); all temporary test artifacts under
+  `/tmp/opencode`.
+- Remaining limitations: real 95% RAM was not hit (guard tested at threshold 1%
+  with live memory reading); real on-device model not installed (LLM client
+  verified against local mock server); sysfs core-offline permission limitation
+  from Session 5 unchanged; `MultiShard` shards are in-process workers on the
+  single engine server, not separate OS processes; provider rate limits still
+  apply. Implementation is ~1.3k lines of new Python (not padded to 10,000).

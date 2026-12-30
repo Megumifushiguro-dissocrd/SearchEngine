@@ -106,6 +106,16 @@ DEFAULT_RULES: list[dict[str, str]] = [
         "name": "indexed_output",
         "rule": "When Indexed is true, JSON outputs are written atomically into Directory; when false, nothing is written.",
     },
+    {
+        "id": "R11",
+        "name": "ram_guard",
+        "rule": "When memory usage reaches Ram_limit_percent (default 95%), restore CPU policy and terminate with exit code 137; never keep running silently.",
+    },
+    {
+        "id": "R12",
+        "name": "shard_policy",
+        "rule": "MultiShard shards handle up to MultiShard_capacity (default 10) searches and MultiShard_memory_mb (default 10 MB) each, sleep after MultiShard_sleep_after idle seconds, and write shard logs only when MultiShard_log is a non-empty path.",
+    },
 ]
 
 
@@ -115,6 +125,14 @@ class ConfigError(ValueError):
 
 class NetworkError(RuntimeError):
     """Network/HTTP failure talking to the engine or LLM."""
+
+
+class RamLimitExceeded(RuntimeError):
+    """Raised when memory usage reaches the configured safety threshold."""
+
+    def __init__(self, message: str, used_percent: float = 0.0):
+        super().__init__(message)
+        self.used_percent = float(used_percent)
 
 
 # ---------------------------------------------------------------------------
@@ -352,8 +370,69 @@ class AfkConfig:
     log_interval: float = 10.0
     log_level: str = "INFO"
     insecure_tls: bool = False
+    ram_limit_percent: float = 95.0
+    sharding: int | str = 2
+    multi_shard_log: str = ""
+    multi_shard_sleep_after: float = 30.0
+    multi_shard_capacity: int = 10
+    multi_shard_memory_mb: float = 10.0
+    description: str = ""
+    named_shards: list[dict[str, str]] = dataclasses.field(default_factory=list)
     llm: LlmConfig = dataclasses.field(default_factory=LlmConfig)
     config_path: pathlib.Path = pathlib.Path(DEFAULT_CONFIG_NAME)
+
+
+def parse_sharding(raw: Any) -> int | str:
+    """Parse Sharding: positive integer count or 'unlimited'/'auto'/0."""
+    if isinstance(raw, bool):
+        raise ConfigError("Sharding must be a positive integer or 'unlimited'")
+    if isinstance(raw, int):
+        if raw < 0:
+            raise ConfigError("Sharding must be >= 0")
+        return "unlimited" if raw == 0 else raw
+    if isinstance(raw, str):
+        s = raw.strip().lower()
+        if s in ("unlimited", "auto", "infinite", "infinity"):
+            return "unlimited"
+        if s == "0":
+            return "unlimited"
+        if re.fullmatch(r"[1-9]\d*", s):
+            return int(s)
+    raise ConfigError(f"Sharding must be a positive integer or 'unlimited' (got {raw!r})")
+
+
+def parse_named_shards(data: dict[str, Any]) -> list[dict[str, str]]:
+    """Read MultiN_name / MultiN_description (or _desc) flat config entries."""
+    global_description = str(cfg_lookup(data, ["Description"], "") or "").strip()
+    found: dict[int, dict[str, str]] = {}
+    for key, value in data.items():
+        m = re.fullmatch(r"multi(\d+)(?:_(name|description|desc))?", key.strip(), flags=re.IGNORECASE)
+        if not m:
+            continue
+        idx = int(m.group(1))
+        field = (m.group(2) or "").lower()
+        entry = found.setdefault(idx, {"name": "", "description": global_description})
+        if field == "name":
+            entry["name"] = str(value or "").strip()
+        elif field in ("description", "desc"):
+            entry["description"] = str(value or "").strip() or global_description
+        elif field == "" and isinstance(value, dict):
+            name = cfg_lookup(value, ["Name"], "") or ""
+            desc = cfg_lookup(value, ["Description", "Desc"], "") or global_description
+            entry["name"] = str(name).strip()
+            entry["description"] = str(desc).strip()
+    out: list[dict[str, str]] = []
+    for idx in sorted(found):
+        entry = found[idx]
+        name = entry.get("name") or f"shard-{idx}"
+        out.append(
+            {
+                "index": idx,
+                "name": name,
+                "description": entry.get("description") or global_description,
+            }
+        )
+    return out
 
 
 def parse_llm_config(data: Any) -> LlmConfig:
@@ -419,6 +498,38 @@ def parse_config(data: dict[str, Any], config_path: pathlib.Path) -> AfkConfig:
         log_interval=as_float(cfg_lookup(data, ["Log_interval"], 10.0), "Log_interval", 0.2, 3600.0),
         log_level=str(cfg_lookup(data, ["Log_level"], "INFO")).upper(),
         insecure_tls=as_bool(cfg_lookup(data, ["Insecure_tls"], False), "Insecure_tls"),
+        ram_limit_percent=as_float(
+            cfg_lookup(data, ["Ram_limit_percent", "RamLimit_percent", "RamLimit", "Ram_limit"], 95.0),
+            "Ram_limit_percent",
+            1.0,
+            100.0,
+        ),
+        sharding=parse_sharding(cfg_lookup(data, ["Sharding", "Shards"], 2)),
+        multi_shard_log=str(cfg_lookup(data, ["MultiShard_log", "Multi_shard_log"], "") or "").strip(),
+        multi_shard_sleep_after=as_float(
+            cfg_lookup(
+                data,
+                ["MultiShard_sleep_after", "MultiShard_sleep_seconds", "Multi_shard_sleep_after"],
+                30.0,
+            ),
+            "MultiShard_sleep_after",
+            0.1,
+            86400.0,
+        ),
+        multi_shard_capacity=as_int(
+            cfg_lookup(data, ["MultiShard_capacity", "Multi_shard_capacity"], 10),
+            "MultiShard_capacity",
+            1,
+            1000,
+        ),
+        multi_shard_memory_mb=as_float(
+            cfg_lookup(data, ["MultiShard_memory_mb", "Multi_shard_memory_mb"], 10.0),
+            "MultiShard_memory_mb",
+            0.1,
+            10240.0,
+        ),
+        description=str(cfg_lookup(data, ["Description"], "") or "").strip(),
+        named_shards=parse_named_shards(data),
         llm=parse_llm_config(cfg_lookup(data, ["Llm"])),
         config_path=config_path,
     )
@@ -464,6 +575,17 @@ def sample_config() -> dict[str, Any]:
         "Log_interval": 10.0,
         "Log_level": "INFO",
         "Insecure_tls": False,
+        "Ram_limit_percent": 95.0,
+        "Sharding": 2,
+        "MultiShard_log": "",
+        "MultiShard_sleep_after": 30.0,
+        "MultiShard_capacity": 10,
+        "MultiShard_memory_mb": 10.0,
+        "Description": "Local MultiShard pool for NeelSearchEngine searches",
+        "Multi1_name": "alpha",
+        "Multi1_description": "Primary shard: up to 10 searches per batch, 10 MB result budget",
+        "Multi2_name": "beta",
+        "Multi2_description": "Secondary burst shard for batches over 10 searches",
         "Llm": {
             "Enabled": False,
             "Url": "http://127.0.0.1:11434/v1/chat/completions",
@@ -1317,6 +1439,10 @@ def build_llm_context(cfg: AfkConfig, status: dict[str, Any], store: StateStore)
         "topology": status.get("topology", {}),
         "usage": status.get("usage", {}),
         "last_transition": status.get("last_transition"),
+        "ram_limit_percent": status.get("config", {}).get("Ram_limit_percent", cfg.ram_limit_percent),
+        "sharding": status.get("config", {}).get("Sharding", cfg.sharding),
+        "shards": status.get("config", {}).get("shards", cfg.named_shards),
+        "multi_shard_log": cfg.multi_shard_log or None,
     }
     files = (
         [
@@ -1339,7 +1465,9 @@ def build_llm_context(cfg: AfkConfig, status: dict[str, Any], store: StateStore)
             "If Afk is true, a real /api/search request wakes the engine (all cores + full affinity restored).",
             "Do not claim upstream providers are unlimited: check providers errors in search responses.",
             "If degraded_reasons is non-empty, report the exact permission/affinity limitation honestly.",
-            "To change behavior, edit the JSON config keys Afk, Afk_time, Indexed, Directory, Url.",
+            "If ram_limit_percent is reached, the service exits with code 137 after restoring CPU affinity; never claim it kept running.",
+            "MultiShard uses Sharding (count or unlimited), 10 searches and a 10 MB result budget per shard, sleeps idle shards, and logs only when MultiShard_log is set.",
+            "To change behavior for on-device use, edit the JSON config keys Afk, Afk_time, Indexed, Directory, Url, Sharding, MultiShard_log, Ram_limit_percent, and Llm.",
             "Never print or write API keys; read them only from the configured environment variable.",
         ],
         "rules": DEFAULT_RULES,
@@ -1452,6 +1580,22 @@ class AfkController:
             LOG.info("received signal %s — restoring policy and stopping", signum)
         self._stop_event.set()
 
+    def _check_ram_limit(self, metrics: dict[str, Any]) -> None:
+        used = float(metrics.get("memory", {}).get("used_percent", 0.0) or 0.0)
+        if used >= self.cfg.ram_limit_percent:
+            message = (
+                f"RAM usage {used:.2f}% reached limit {self.cfg.ram_limit_percent:.2f}% "
+                "— terminating service after restoring policy"
+            )
+            self.store.event(
+                "ram_limit_reached",
+                memory_used_percent=used,
+                limit_percent=self.cfg.ram_limit_percent,
+            )
+            LOG.error("%s", message)
+            self._stop_event.set()
+            raise RamLimitExceeded(message, used)
+
     def _transition(
         self,
         to_afk: bool,
@@ -1544,6 +1688,13 @@ class AfkController:
                 "Max_log_mb": self.cfg.max_log_mb,
                 "Max_metrics_rows": self.cfg.max_metrics_rows,
                 "Stats_timeout": self.cfg.stats_timeout,
+                "Ram_limit_percent": self.cfg.ram_limit_percent,
+                "Sharding": self.cfg.sharding,
+                "MultiShard_log": self.cfg.multi_shard_log or None,
+                "MultiShard_sleep_after": self.cfg.multi_shard_sleep_after,
+                "MultiShard_capacity": self.cfg.multi_shard_capacity,
+                "MultiShard_memory_mb": self.cfg.multi_shard_memory_mb,
+                "shards": self.cfg.named_shards,
                 "Llm_enabled": self.cfg.llm.enabled,
                 "Llm_url": self.cfg.llm.url if self.cfg.llm.enabled else None,
                 "Llm_model": self.cfg.llm.model if self.cfg.llm.enabled else None,
@@ -1560,6 +1711,7 @@ class AfkController:
         time.sleep(0.05)
         metrics = self.sampler.sample(pid, self.cfg.directory)
         self.usage.update(metrics)
+        self._check_ram_limit(metrics)
         stats_ok = False
         stats: dict[str, Any] = {}
         try:
@@ -1600,6 +1752,7 @@ class AfkController:
         pid = self.policy.refresh_pid()
         metrics = self.sampler.sample(pid, self.cfg.directory)
         self.usage.update(metrics)
+        self._check_ram_limit(metrics)
         stats_ok = False
         stats: dict[str, Any] = {}
         try:
@@ -1702,9 +1855,9 @@ class AfkController:
         return status
 
     def run(self, duration: float = 0.0) -> None:
-        self.start()
         began = time.monotonic()
         try:
+            self.start()
             while not self._stop_event.is_set():
                 if duration > 0 and time.monotonic() - began >= duration:
                     break
@@ -1793,6 +1946,14 @@ def run_benchmark(
     low_sampler.sample(pid, cfg.directory)
     time.sleep(low_seconds)
     low_metrics = low_sampler.sample(pid, cfg.directory)
+    low_used = float(low_metrics.get("memory", {}).get("used_percent", 0.0) or 0.0)
+    if low_used >= cfg.ram_limit_percent:
+        msg = (
+            f"RAM usage {low_used:.2f}% reached limit {cfg.ram_limit_percent:.2f}% "
+            "— aborting benchmark"
+        )
+        store.event("ram_limit_reached", memory_used_percent=low_used, limit_percent=cfg.ram_limit_percent, context="benchmark")
+        raise RamLimitExceeded(msg, low_used)
 
     def do_request(index: int) -> dict[str, Any]:
         q = f"{query} {index} run{nonce}" if live else query
@@ -2065,7 +2226,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.status:
         controller = AfkController(cfg)
-        status = controller.snapshot()
+        try:
+            status = controller.snapshot()
+        except RamLimitExceeded as exc:
+            print(f"ram limit reached: {exc}", file=sys.stderr)
+            return 137
         if cfg.indexed:
             controller.store.write_status(status)
             controller.store.write_llm_context(build_llm_context(cfg, status, controller.store))
@@ -2074,7 +2239,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.llm_context:
         controller = AfkController(cfg)
-        status = controller.snapshot()
+        try:
+            status = controller.snapshot()
+        except RamLimitExceeded as exc:
+            print(f"ram limit reached: {exc}", file=sys.stderr)
+            return 137
         context = build_llm_context(cfg, status, controller.store)
         if cfg.indexed:
             controller.store.write_llm_context(context)
@@ -2091,6 +2260,9 @@ def main(argv: list[str] | None = None) -> int:
                 query=args.benchmark_query,
                 low_seconds=args.benchmark_low_seconds,
             )
+        except RamLimitExceeded as exc:
+            print(f"ram limit reached: {exc}", file=sys.stderr)
+            return 137
         except Exception as exc:
             print(f"benchmark error: {exc}", file=sys.stderr)
             return 1
@@ -2100,7 +2272,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.once:
         controller = AfkController(cfg)
         try:
-            status = controller.start()
+            try:
+                status = controller.start()
+            except RamLimitExceeded as exc:
+                print(f"ram limit reached: {exc}", file=sys.stderr)
+                return 137
             print(json.dumps(status, indent=2, sort_keys=True))
         finally:
             controller.shutdown()
@@ -2118,9 +2294,13 @@ def main(argv: list[str] | None = None) -> int:
             pass
     atexit.register(controller.shutdown)
     try:
-        controller.run(duration=args.duration)
-    except KeyboardInterrupt:
-        controller.request_stop()
+        try:
+            controller.run(duration=args.duration)
+        except RamLimitExceeded as exc:
+            print(f"ram limit reached: {exc}", file=sys.stderr)
+            return 137
+        except KeyboardInterrupt:
+            controller.request_stop()
     finally:
         controller.shutdown()
     return 0

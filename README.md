@@ -23,9 +23,13 @@ why in the `providers` map, and never fabricates results.
 - ⚡ **In-memory cache** — repeat queries answered instantly (`CACHE_TTL`, default 300s; keyed by query + limit + deep mode; bounded to 512 entries)
 - 🤖 **AI answers** — optional cited summaries via Google Gemini or any OpenAI-compatible API; prompt restricts answers to retrieved sources and disclaims outside knowledge
 - 😴 **AFK core policy** — optional `neel_afk.py` daemon detects engine idle time, pins `neel-search` to the best CPU core(s), attempts to sleep weaker cores, wakes/restores on activity, and writes JSON status/index/LLM context into a configurable directory (see [AFK.md](AFK.md))
+- 🧩 **MultiShard sharding** — `MultiShard.py` spreads searches across named shards (default **10 searches and 10 MB result budget per shard**), scales further shards with `Sharding: "unlimited"`, lets idle shards sleep after a timeout and wake on demand, and writes shard logs only when `MultiShard_log` is set
+- 🛡️ **RAM safety cutoff** — if memory usage reaches `Ram_limit_percent` (default **95%**), the AFK/MultiShard service restores CPU policy and terminates itself with exit code `137` instead of degrading the device
+- 🏷️ **Named multi entries** — `Multi1_name` / `Multi1_description`, `Multi2_name` / `Multi2_description`, plus default `Description`, are exposed in shard status and LLM context
+- 🤖 **On-device LLM** — run Ollama/llama.cpp/LM Studio locally and wire it to `neel-search`, `SearchAfk`, and `MultiShard`; no paid key required (see [SETUP.md](SETUP.md))
 - 📊 **Load & resource benchmark** — `neel_afk.py --benchmark` measures low-load vs high-load searching (CPU, memory, disk/storage, engine RSS/threads, latency) and saves `benchmark.json`
-- 🧩 **Every interface** — web UI, JSON API (CORS-open), CLI, Rust library, Python wrapper
-- 🧪 **Unit tests** — `cargo test` covers parsers, URL validation, dedupe, provider merge/reporting, and HTML/entity handling
+- 🧩 **Every interface** — web UI, JSON API (CORS-open), CLI, Rust library, Python wrappers (`neelsearch`, `SearchEngine.SearchAfk`, `MultiShard`)
+- 🧪 **Unit tests** — `cargo test` covers parsers, URL validation, dedupe, provider merge/reporting, and HTML/entity handling; `test_neel_afk.py` + `test_multishard.py` cover the Python services
 - 🪶 **Tiny stack** — `tiny_http` + `ureq` + `scraper`, single stripped binary, no database
 
 ## Quick start
@@ -95,6 +99,15 @@ data = engine.search("latest Rust release")        # unlimited results by defaul
 print(data["providers"])                           # honest per-provider status
 data = engine.search("latest Rust release", deep=3)  # optional deep fetch into AI context
 page = engine.page(data["results"][0]["url"])      # readable page text
+
+# Sharded/AFK interface (same afk_config.json):
+from SearchEngine import SearchAfk
+import MultiShard
+
+afk = SearchAfk("afk_config.json")
+print(afk.status())                                # AFK snapshot
+print(afk.search_many(["rust release", "python release"], limit=5, merge=True))
+afk.shutdown()
 ```
 
 ```rust
@@ -119,7 +132,19 @@ path via `--config` / `NEEL_AFK_CONFIG`):
   "Afk_time": 30,
   "Indexed": true,
   "Directory": "./afk_out",
-  "Url": "http://127.0.0.1:8080"
+  "Url": "http://127.0.0.1:8080",
+
+  "Ram_limit_percent": 95,
+  "Sharding": 2,
+  "MultiShard_log": "",
+  "MultiShard_sleep_after": 30,
+  "MultiShard_capacity": 10,
+  "MultiShard_memory_mb": 10,
+  "Description": "Local MultiShard pool",
+  "Multi1_name": "alpha",
+  "Multi1_description": "Primary shard",
+  "Multi2_name": "beta",
+  "Multi2_description": "Burst shard"
 }
 ```
 
@@ -130,6 +155,17 @@ path via `--config` / `NEEL_AFK_CONFIG`):
   `events.jsonl`, `metrics.jsonl` and `benchmark.json` are written.
 - `Url` — engine base URL; `http://...`, `https://...`, and shorthand
   `http:127.0.0.1:8080` are accepted.
+- `Ram_limit_percent` — if RAM usage reaches this percent (default 95), the
+  service restores CPU policy and exits with code `137`.
+- `Sharding` — number of shards, or `"unlimited"` / `"auto"` / `0` to grow
+  shards on demand. Each shard handles `MultiShard_capacity` searches (default
+  10) and a `MultiShard_memory_mb` result budget (default 10 MB) per wave.
+- `MultiShard_log` — optional shard log file/directory; missing or empty means
+  no log is stored while searches still run normally.
+- `MultiShard_sleep_after` — seconds without requests before an idle shard
+  shuts its worker down and enters `sleeping`; the next search wakes it.
+- `MultiN_name` / `MultiN_description` — named multi entries shown in shard
+  status and LLM context; `Description` is the fallback description.
 
 When AFK starts after inactivity, the daemon ranks CPU cores by max frequency,
 pins the `neel-search` process to the best core(s) with `sched_setaffinity`, and
@@ -144,12 +180,15 @@ OpenAI-compatible endpoint (API key read only from an env var), and
 ```bash
 python3 neel_afk.py --init-config afk_config.json
 python3 neel_afk.py --status
+python3 MultiShard.py --config afk_config.json --status
+python3 MultiShard.py --config afk_config.json --query "python programming language" --limit 10
 python3 neel_afk.py --benchmark --benchmark-requests 12 --benchmark-concurrency 4
 python3 neel_afk.py --benchmark --benchmark-live --benchmark-requests 4 --benchmark-concurrency 2
-python3 -m unittest -v test_neel_afk
+python3 -m unittest -v test_neel_afk test_multishard
 ```
 
-Full config, rules, outputs and LLM hook details: [AFK.md](AFK.md).
+Full config, rules, outputs and LLM hook details: [AFK.md](AFK.md). Step-by-step
+on-device setup including local LLM instructions: [SETUP.md](SETUP.md).
 
 ## How it works
 
@@ -169,8 +208,11 @@ Full config, rules, outputs and LLM hook details: [AFK.md](AFK.md).
    fetches run in parallel). `src/ai.rs` packs the top results (plus deep-mode
    page excerpts) into a prompt and asks Gemini (or an OpenAI-compatible
    endpoint) for a cited answer restricted to the supplied sources.
-4. `neelsearch.py` wraps the CLI for Python, and `src/main.rs` wires the CLI +
-   server (HTML UI, JSON API, CORS, `/suggest`, `/stats`, `/health`).
+4. `neelsearch.py` wraps the CLI for Python, `SearchEngine.py` exposes
+   `SearchAfk` (AFK controller + sharded search helpers), and `MultiShard.py`
+   shards searches across named workers with idle sleep and optional logs.
+   `src/main.rs` wires the CLI + server (HTML UI, JSON API, CORS, `/suggest`,
+   `/stats`, `/health`).
 
 ## Disclaimer
 

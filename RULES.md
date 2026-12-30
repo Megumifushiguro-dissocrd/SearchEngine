@@ -34,6 +34,9 @@ deep_fetch: supported      # ?deep=N / --deep N fetches top N pages (max 10) int
 page_fetch: enabled        # /page?url=... returns readable text; reports final URL and truncated flag
 observability: enabled     # /health and /stats endpoints
 afk_service: optional      # neel_afk.py: idle -> pin best core(s) + try sleep weak cores; activity -> restore; JSON index + LLM context; honest degraded_reasons
+multishard: enabled        # MultiShard.py: Sharding count or unlimited; 10 searches + 10 MB budget per shard; idle shards sleep; optional MultiShard_log (missing/empty = no logs); named MultiN_name entries
+ram_guard: terminate_at_95 # Ram_limit_percent default 95: restore CPU policy and exit 137; never claim it kept running
+ondevice_llm: supported    # local OpenAI-compatible endpoint via OPENAI_BASE_URL/OPENAI_MODEL or afk_config.json Llm; no paid key required
 cors: open                 # Access-Control-Allow-Origin: *
 tests: enabled             # cargo test covers parsers, URL validation, dedupe, merge/reporting, entity/HTML handling
 user_agent: NeoSearchEngine1.0/MozillaAndroind+11.9
@@ -51,6 +54,8 @@ forbidden: >
 | CLI (any agent with a shell) | `./target/release/neel-search search "your query"` |
 | CLI page fetch | `./target/release/neel-search page "https://..."` |
 | Python (`import NeelSearchEngine`) | `from neelsearch import NeelSearchEngine; NeelSearchEngine().search("query")` |
+| Python AFK/sharded (`SearchAfk`) | `from SearchEngine import SearchAfk; SearchAfk("afk_config.json").search("query")` |
+| Python shards (`import MultiShard`) | `import MultiShard; MultiShard.MultiShard.from_config("afk_config.json").search("query")` |
 | Rust library | `use neel_search::NeelSearchEngine; NeelSearchEngine::new().ask("query")?` |
 | CLI deep search | `./target/release/neel-search search "query" --deep 3` |
 | HTTP search | `GET http://127.0.0.1:8080/api/search?q=...` (add `&deep=N` or `&limit=N`) |
@@ -86,6 +91,19 @@ Rules for agents using or reporting on it:
 5. **Wake behavior:** a real `/api/search` (or other counted API request) wakes
    AFK mode; a forced `Afk: true` / `--force-afk` stays in AFK until stopped or
    reconfigured.
+6. **RAM guard:** when memory usage reaches `Ram_limit_percent` (default 95%),
+   the service logs `ram_limit_reached`, restores CPU policy, and exits with
+   code `137`. Report that termination; never claim it stayed up.
+7. **Shard honesty:** `Sharding` is a positive integer or `unlimited`/`auto`/0;
+   each shard handles `MultiShard_capacity` (default 10) searches and
+   `MultiShard_memory_mb` (default 10 MB) per wave. Idle shards sleep after
+   `MultiShard_sleep_after` seconds and wake on the next request. `MultiShard_log`
+   is optional: missing/empty stores no shard log, and code still runs. Quote
+   `shard` / `shards_used` / `errors` from actual responses and never claim a
+   shard logged something when `MultiShard_log` was unset.
+8. **Named entries:** `Multi1_name`, `Multi1_description`, `Multi2_name`, … and
+   `Description` are user labels; report them as configured, not as additional
+   engines or results.
 
 Commands:
 
@@ -94,10 +112,12 @@ python3 neel_afk.py --status          # one observational status JSON
 python3 neel_afk.py --llm-context     # context to inject into any LLM
 python3 neel_afk.py --benchmark       # cached low/high load benchmark
 python3 neel_afk.py --benchmark --benchmark-live   # real web-search load
-python3 -m unittest -v test_neel_afk
+python3 MultiShard.py --config afk_config.json --status
+python3 MultiShard.py --config afk_config.json --query "query" --limit 10
+python3 -m unittest -v test_neel_afk test_multishard
 ```
 
-Full reference: [AFK.md](AFK.md).
+Full reference: [AFK.md](AFK.md) · on-device setup: [SETUP.md](SETUP.md).
 
 ## Output format
 
@@ -167,3 +187,8 @@ export GEMINI_API_KEY=your_key          # Google Gemini
 export OPENAI_API_KEY=your_key          # any OpenAI-compatible API
 export OPENAI_BASE_URL=https://...      # optional, for compatible providers
 ```
+
+Local/on-device models work the same way: point `OPENAI_BASE_URL` at your
+OpenAI-compatible server (for example `http://127.0.0.1:11434/v1` for Ollama)
+or set `Llm.Url` to the full `/v1/chat/completions` endpoint in
+`afk_config.json`. No paid key is required; see [SETUP.md](SETUP.md).

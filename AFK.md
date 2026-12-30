@@ -15,7 +15,19 @@ The main keys you asked for are top-level, exact names:
   "Afk_time": 30,
   "Indexed": true,
   "Directory": "./afk_out",
-  "Url": "http://127.0.0.1:8080"
+  "Url": "http://127.0.0.1:8080",
+
+  "Ram_limit_percent": 95,
+  "Sharding": 2,
+  "MultiShard_log": "",
+  "MultiShard_sleep_after": 30,
+  "MultiShard_capacity": 10,
+  "MultiShard_memory_mb": 10,
+  "Description": "Local MultiShard pool for NeelSearchEngine searches",
+  "Multi1_name": "alpha",
+  "Multi1_description": "Primary shard",
+  "Multi2_name": "beta",
+  "Multi2_description": "Burst shard"
 }
 ```
 
@@ -26,6 +38,14 @@ The main keys you asked for are top-level, exact names:
 | `Indexed` | `true` or `false` | When `true`, atomic JSON/JSONL files are written to `Directory`. When `false`, nothing is written. |
 | `Directory` | path | Output directory for `.json` / `.jsonl` files. Relative paths resolve next to the config file. |
 | `Url` | http/https URL | Search engine base URL. `http://127.0.0.1:8080`, `https://...`, and shorthand `http:127.0.0.1:8080` all work. |
+| `Ram_limit_percent` | `95` (1..100) | If memory usage reaches this percent, the service restores CPU policy and exits with code `137` (`ram_limit_reached` event). |
+| `Sharding` | `2` | MultiShard count (positive integer), or `"unlimited"` / `"auto"` / `0` to create shards on demand. |
+| `MultiShard_log` | `""` (off) | Optional shard log file or directory. Missing/empty means no log is stored and searches still run normally. A directory writes `multishard.jsonl` inside it. |
+| `MultiShard_sleep_after` | `30.0` | Seconds without requests before an idle shard sleeps (worker shuts down); next search wakes it. |
+| `MultiShard_capacity` | `10` | Searches handled per shard per wave. |
+| `MultiShard_memory_mb` | `10.0` | Per-shard result memory budget; oversized results return an honest error and log `memory_limit_exceeded` when logging is enabled. |
+| `Description` | `""` | Default description for shards without `MultiN_description`. |
+| `MultiN_name` / `MultiN_description` | auto | Named multi entries (`Multi1_name`, `Multi1_description`, `Multi2_name`, …), exposed in shard status and LLM context. |
 
 Advanced keys (defaults shown in `afk_config.json`):
 
@@ -89,10 +109,106 @@ engine process's own `/proc/<pid>/stat`). Memory and disk come from
 9. **llm_privacy** — API keys only from the env var named by `Llm.Api_key_env`;
    keys never appear in JSON/logs.
 10. **indexed_output** — atomic writes only when `Indexed` is true.
+11. **ram_guard** — when memory reaches `Ram_limit_percent` (default 95%),
+    restore CPU policy and terminate with exit code 137; never keep running
+    silently.
+12. **shard_policy** — MultiShard shards handle up to `MultiShard_capacity`
+    (default 10) searches and `MultiShard_memory_mb` (default 10 MB) each, sleep
+    after `MultiShard_sleep_after` idle seconds, and write shard logs only when
+    `MultiShard_log` is a non-empty writable path.
 
 Activity detection polls `/stats` and subtracts its own `/stats` polls from the
 server's `requests` counter; `searches`, `cache_hits`, and counter resets also
 count as activity.
+
+## MultiShard (`MultiShard.py`)
+
+`MultiShard` is the sharded search runner built on the same config file. It
+runs real `GET /api/search` requests through named shards:
+
+- Default shard budget: **10 searches per wave and 10 MB of result data per
+  shard** (`MultiShard_capacity`, `MultiShard_memory_mb`).
+- **More than 10 searches / results:** `search_many([...])` distributes the
+  batch across available shards; `Sharding: "unlimited"` grows the pool by
+  `ceil(queries / MultiShard_capacity)` shards. `merge=True` merges and
+  dedupes result URLs across queries and records `shards_used`.
+- **Scaling:** any positive `Sharding` count works; the second shard is added
+  for overflow/parallel batches and further shards scale the same way.
+- **Idle sleep:** after `MultiShard_sleep_after` seconds without a request, a
+  shard shuts its worker thread down and reports `state: "sleeping"`; the next
+  request wakes it (`wake_count`, `sleep_count` in status).
+- **Named entries:** `Multi1_name`, `Multi1_description`, `Multi2_name`, … and
+  `Description` appear as each shard's `name`/`description`.
+- **Optional logs:** `MultiShard_log` empty/absent → no log file/directory is
+  created and no error is raised (`MultiShard_log: null` in status). Set it to a
+  directory or `.jsonl`/`.log` path to record `manager_start`,
+  `shard_create`, `shard_wake`, `search_dispatch`, `search_complete`,
+  `shard_sleep`, `memory_limit_exceeded`, `ram_limit_reached`, `manager_stop`.
+  If the configured path is unwritable, `log_error` reports why and searches
+  continue without file logging.
+- **RAM guard:** every operation checks `/proc/meminfo`; at
+  `Ram_limit_percent` (default 95%) it closes shards and raises/exits `137`.
+
+```bash
+python3 MultiShard.py --config afk_config.json --status
+python3 MultiShard.py --config afk_config.json --query "python programming language" --limit 10
+python3 MultiShard.py --config afk_config.json --query "rust release" --query "python release" --merge --limit 5
+```
+
+Python API (same config as `neel_afk.py`):
+
+```python
+from SearchEngine import SearchAfk
+import MultiShard
+
+afk = SearchAfk("afk_config.json")
+print(afk.status())
+print(afk.search("python programming language", limit=10))
+print(afk.search_many(["rust release", "python release"], limit=5, merge=True))
+print(afk.shard_status())
+afk.shutdown()
+
+ms = MultiShard.MultiShard.from_config("afk_config.json")
+print(ms.status())
+ms.close()
+```
+
+`SearchAfk` extends `AfkController` (same `start`/`poll_once`/`snapshot`/`run`/
+`shutdown`) and adds `status()`, `search()`, `search_many()`, and
+`shard_status()`. `from neelsearch import NeelSearchEngine` remains unchanged.
+
+## RAM safety cutoff
+
+Both `neel_afk.py` (controller, status, benchmark, daemon) and `MultiShard.py`
+check memory usage (`used_percent` from `/proc/meminfo`). When it reaches
+`Ram_limit_percent` (default 95):
+
+1. a `ram_limit_reached` event records the measured percent and limit;
+2. CPU policy is restored on shutdown (same as SIGTERM/exit);
+3. the CLI exits with status `137` and prints the reason to stderr.
+
+No process can guarantee instant termination under a hard kernel OOM, but this
+guard is checked on every poll/operation/benchmark sample and during the
+MultiShard watchdog loop.
+
+## On-device LLM setup
+
+The LLM can run locally on the same device. See [SETUP.md](SETUP.md) for
+copy-paste steps, and `example_ondevice_llm.py` for a complete script that
+reads the same `afk_config.json` as `SearchAfk`/`MultiShard`:
+
+- **Engine answers:** start Ollama/llama.cpp/LM Studio, set
+  `OPENAI_API_KEY=local`, `OPENAI_BASE_URL=http://127.0.0.1:11434/v1`,
+  `OPENAI_MODEL=llama3.2`, then start `./target/release/neel-search`.
+  `/health` shows `ai_enabled: true` and `/api/search` returns cited `answer`.
+- **AFK notifications:** set `Llm.Enabled: true`, `Llm.Url` to the full
+  `.../v1/chat/completions` endpoint (e.g.
+  `http://127.0.0.1:11434/v1/chat/completions`), `Llm.Model`, and optional
+  `Llm.Api_key_env`.
+- **Your own script:** `python3 example_ondevice_llm.py --config afk_config.json
+  --query "..." --limit 10` (or `--no-llm` to test search only). It uses
+  `SearchAfk` + `MultiShard` so URLs, models, and config always match
+  NeelSearchEngine.
 
 ## Try it
 
@@ -117,8 +233,12 @@ python3 neel_afk.py --llm-context
 python3 neel_afk.py --benchmark --benchmark-requests 6 --benchmark-concurrency 2
 python3 neel_afk.py --benchmark --benchmark-live --benchmark-requests 4 --benchmark-concurrency 2
 
-# Unit tests
-python3 -m unittest -v test_neel_afk
+# Sharded searches via MultiShard and SearchAfk
+python3 MultiShard.py --config afk_config.json --status
+python3 MultiShard.py --config afk_config.json --query "python programming language" --limit 10
+
+# Unit tests (AFK + MultiShard/RAM guard)
+python3 -m unittest -v test_neel_afk test_multishard
 ```
 
 Note: on this Android/container environment the sysfs `cpuN/online` files are
