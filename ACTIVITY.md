@@ -885,3 +885,13 @@ failed-wheel-build-for-install".
   "MIT" body line; the section was restored at the file end (trailing
   whitespace cleaned, user content untouched) and folded into the release
   commit before tagging. Tag v0.2.6 moved to the rebased commit; pushed.
+- [repo] (~17:10) v0.2.6 verified: CI run 52792731874 all jobs ✓ (Test,
+  Build x86_64, Build aarch64, Publish — trusted publishing, no token).
+  PyPI latest = 0.2.6 with neelsearchengine-0.2.6 aarch64+x86_64 wheels +
+  sdist (JSON API updated first; simple index +~25s, normal). Fresh venv
+  `pip install --no-cache-dir --upgrade NeelSearchEngine` → 0.2.6 (first
+  attempt hit index lag and got 0.2.5, retry got 0.2.6);
+  neel-search/neel-multishard --version → 0.2.6; imports OK. Extracted
+  setup.py from the PUBLISHED sdist: contains _cargo_missing_message with
+  the Termux `pkg install -y rust` guidance and the rustup branch — so the
+  second phone's next failed install self-explains. Committed + pushed.
