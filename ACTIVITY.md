@@ -1098,3 +1098,12 @@ rules, now work, when you done then ping me."
   preview + `shard_counts_of` safe helper + rule R10 + MultiShard docs) on
   top of 0.2.7 (research/turbo/KittenBridge/download.md). Verification
   appended on completion.
+- [repo] (~21:45) v0.2.8 verified: CI run 52825762364 all jobs ✓ (Test,
+  Build x86_64, Build aarch64, Publish — trusted publishing, no token).
+  PyPI latest = 0.2.8 with aarch64+x86_64 wheels (2947/3088 KB) + sdist
+  (133 KB). Fresh-venv install needed 2 attempts (simple-index propagation
+  lag — first resolved 0.2.7, then 0.2.8; the known pattern). Verified from
+  the installed package: plan() previews the divide without searching
+  (pool [alpha, beta], capacity 10, wave_limit 20, q1→alpha q2→beta
+  round-robin); shard_counts_of handles merge dict / array / single dict /
+  None — never a KeyError. Verification venv cleaned. Committed + pushed.
