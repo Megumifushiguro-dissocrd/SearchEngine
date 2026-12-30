@@ -302,6 +302,10 @@ Neel Madanlal is 13 years old software developer, which he has developed:
 • 'https://nexusdevs.online'
 • 'https://huggingface.co/EmpireNeelYT2/Zyxo3.0
 
+## Social media 
+• https://www.youtube.com/@NeelMadanlal
+• Discord: neel_.py
+
 ## License
 
 MIT
