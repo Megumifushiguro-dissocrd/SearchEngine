@@ -712,3 +712,14 @@ FINAL CHECKUP.
   providers ok; /page zyxobot.top → title + final URL ✓.
 - [repo] Committed log + pushed. `pip install --upgrade NeelSearchEngine`
   now delivers the hardened 0.2.4 binaries (Linux x86_64 + aarch64).
+- [user] (~13:00) Termux/Android end-to-end verification on the user's own
+  device: `pip install NeelSearchEngine` correctly skipped the glibc
+  manylinux wheels (Termux = bionic libc, tag `android_24_arm64_v8a`),
+  downloaded the PyPI sdist, compiled both Rust binaries natively with the
+  Termux Rust toolchain and installed 0.2.4. Runtime checks all passed:
+  `neel-search --version` → 0.2.4; `neel-search page
+  "https://zyxobot.top/"` → full JSON (title "Zyxo - Leveling, giveaways and
+  tickets for your server", complete text, truncated:false); Python API
+  `NeelSearchEngine().page(...)` → title printed. The Android/Termux
+  compatibility requirement is now proven on real hardware (sdist → native
+  build → bundled binary → CLI + Python wrapper).
