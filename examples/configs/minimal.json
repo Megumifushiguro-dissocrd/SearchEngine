@@ -1,0 +1,19 @@
+{
+  "Afk": false,
+  "Afk_time": 30,
+  "Indexed": true,
+  "Directory": "./afk_out",
+  "Url": "http://127.0.0.1:8080",
+
+  "Ram_limit_percent": 95,
+  "Sharding": 2,
+  "MultiShard_log": "",
+  "MultiShard_sleep_after": 30,
+  "MultiShard_capacity": 10,
+  "MultiShard_memory_mb": 10,
+  "Description": "My local MultiShard pool",
+  "Multi1_name": "alpha",
+  "Multi1_description": "Primary shard (10 searches / 10 MB)",
+  "Multi2_name": "beta",
+  "Multi2_description": "Overflow shard"
+}

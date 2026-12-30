@@ -1,0 +1,28 @@
+{
+  "Afk": false,
+  "Afk_time": 30,
+  "Indexed": true,
+  "Directory": "./afk_out",
+  "Url": "http://127.0.0.1:8080",
+
+  "Ram_limit_percent": 95,
+  "Sharding": "unlimited",
+  "MultiShard_log": "",
+  "MultiShard_sleep_after": 30,
+  "MultiShard_capacity": 10,
+  "MultiShard_memory_mb": 10,
+  "Description": "On-device LLM + sharded NeelSearchEngine",
+  "Multi1_name": "alpha",
+  "Multi1_description": "Primary shard",
+  "Multi2_name": "beta",
+  "Multi2_description": "Burst shard for large batches",
+
+  "Llm": {
+    "Enabled": true,
+    "Url": "http://127.0.0.1:11434/v1/chat/completions",
+    "Model": "llama3.2",
+    "Api_key_env": "OPENAI_API_KEY",
+    "Send_on_transition": true,
+    "Timeout": 30.0
+  }
+}

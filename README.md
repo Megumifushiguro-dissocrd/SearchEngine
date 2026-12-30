@@ -32,6 +32,13 @@ why in the `providers` map, and never fabricates results.
 - 🧪 **Unit tests** — `cargo test` covers parsers, URL validation, dedupe, provider merge/reporting, and HTML/entity handling; `test_neel_afk.py` + `test_multishard.py` cover the Python services
 - 🪶 **Tiny stack** — `tiny_http` + `ureq` + `scraper`, single stripped binary, no database
 
+## Tutorial & examples
+
+New to the project? Follow the complete phone/on-device walkthrough in
+**[TUTORIAL.md](TUTORIAL.md)**. Runnable examples live in
+**[examples/](examples/README.md)** (`search_basic.py`, `sharded_afk.py`,
+`native_multishard.sh`, sample configs).
+
 ## Quick start
 
 ```bash
@@ -190,7 +197,8 @@ python3 -m unittest -v test_neel_afk test_multishard
 ```
 
 Full config, rules, outputs and LLM hook details: [AFK.md](AFK.md). Step-by-step
-on-device setup including local LLM instructions: [SETUP.md](SETUP.md).
+on-device setup including local LLM instructions: [SETUP.md](SETUP.md). Complete
+phone tutorial with examples: [TUTORIAL.md](TUTORIAL.md).
 
 ## How it works
 

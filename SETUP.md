@@ -4,6 +4,9 @@ This is the step-by-step guide for running NeelSearchEngine together with
 `SearchAfk` and `MultiShard` on your own device (phone/Termux/computer), with
 an optional LLM running locally on the same device.
 
+Looking for a single phone walkthrough plus copy-paste examples? Start with
+**[TUTORIAL.md](TUTORIAL.md)** and [`examples/`](examples/README.md).
+
 ---
 
 ## 1. Build and start NeelSearchEngine

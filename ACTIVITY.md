@@ -383,3 +383,48 @@ without Python worker threads while keeping the existing Python imports/config.
   logs, named shards, RAM guard, CLI/stdio) to native Rust. Rust MultiShard
   worker threads are in-process; `Insecure_tls=true` rejected; RAM guard tested
   at threshold 1% (live reading ~55–62%), not by driving RAM to 95%.
+
+## Session 8 — Phone tutorial and runnable examples (2026-12-30, ~09:15–09:25)
+
+User request: "Bro add a tutorial.md And add some examples".
+
+- [repo] Added `TUTORIAL.md`: complete start-to-finish phone guide covering
+  quick refresh, prerequisites, clone/update, `cargo build --release`, running
+  `neel-search`, health/curl checks, basic Python wrapper usage, `afk_config.json`
+  keys, native Rust `neel-multishard` CLI, Python `SearchAfk` + MultiShard,
+  RAM guard safe test (threshold 1% → exit 137), on-device LLM setup options
+  (Ollama/llama.cpp/LM Studio; `OPENAI_BASE_URL` vs `Llm.Url` difference),
+  AFK supervisor, examples index, troubleshooting table and command cheat sheet.
+- [repo] Added `examples/` with runnable snippets + index `examples/README.md`:
+  - `examples/search_basic.py` — `NeelSearchEngine` wrapper search, provider
+    status printing, optional `--deep`/`--page` fetch.
+  - `examples/sharded_afk.py` — `SearchAfk` search/single/batch/merge/status
+    using the native Rust MultiShard shim, always shutting down cleanly.
+  - `examples/native_multishard.sh` — bash helper for `neel-multishard` CLI
+    with default `--status` and `CONFIG` override.
+  - `examples/configs/minimal.json` — minimal AFK + MultiShard config with
+    named `alpha`/`beta` entries.
+  - `examples/configs/ondevice_llm.json` — local LLM config example
+    (`Llm.Enabled`, Ollama endpoint/model) with `Sharding: "unlimited"`.
+- [repo] Updated `README.md` and `SETUP.md` to link `TUTORIAL.md` and
+  `examples/`. Made example scripts executable and syntax-checked.
+- [phone] Verified examples against the live server (PID 30047, v0.2.2,
+  http://127.0.0.1:8080):
+  - `examples/native_multishard.sh --status` → `Sharding=2`, named
+    `alpha`/`beta` sleeping.
+  - `examples/search_basic.py --query "python programming language" --show 3`
+    → count 15; providers `bing-rss ok/1`, `duckduckgo-lite ok/10`,
+    `wikipedia ok/4`; printed 3 real results (python.org etc.).
+  - `examples/sharded_afk.py --config afk_config.json --query "rust release"
+    --query "python release" --limit 2 --merge` → 4 unique results,
+    `search_count=2`, `shards_used=['alpha','beta']`, `errors=[]`.
+  - `examples/sharded_afk.py --status` → AFK snapshot + shard list ok.
+  - `examples/sharded_afk.py --single "python programming language" --limit 3`
+    → count 3 on `alpha`, providers ok, no error.
+  - Config samples validated with native `--status`: minimal (`Sharding=2`,
+    named shards/descriptions, `MultiShard_log=None`), ondevice_llm
+    (`Sharding=unlimited`, 2 named shards, no log file created).
+- Note: TUTORIAL references existing honest limits (AFK supervisor is Python,
+  native MultiShard rejects `Insecure_tls=true`, sysfs core offlining may be
+  permission-denied and is reported in `degraded_reasons`, upstream provider
+  rate limits reported per provider). No new runtime dependencies.
