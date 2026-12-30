@@ -12,11 +12,15 @@ The repository is now a real Python package:
 - Installing from source (`.`, git checkout, or sdist) runs
   `cargo build --release --locked` during the build; that path needs Rust.
 
-> **Status:** the package metadata and local wheel are ready, but
-> `pip install NeelSearchEngine` from PyPI will only work after the wheel/sdist
-> are uploaded to PyPI (an account/API token or trusted-publishing setup is
-> required). Until then use `pip install .` from this checkout or install the
-> built wheel from `dist/`.
+> **Status (2026-12-30): PUBLISHED.** v0.2.2 is live:
+> <https://pypi.org/project/NeelSearchEngine/> — `pip install NeelSearchEngine`
+> verified from a fresh venv (console commands, imports and bundled binaries
+> all work). Uploaded artifacts use the PyPI-required PEP 503 normalized
+> filenames `neelsearchengine-0.2.2-py3-none-manylinux_2_34_aarch64.whl` and
+> `neelsearchengine-0.2.2.tar.gz`. The project/display name stays
+> `NeelSearchEngine`; pip matches names normalized (PEP 503), so
+> `pip install NeelSearchEngine` and `pip install neelsearchengine` install the
+> same package.
 
 ## 1. Install locally right now
 
@@ -42,22 +46,29 @@ macOS; build a wheel on/for that platform or publish a Rust sdist fallback.
 
 ## 2. Build release artifacts
 
-Option A (recommended, if the `build` package is installed):
-
-```bash
-python3 -m pip install --user --upgrade build twine
-cd /root/projects/search-engine
-python3 -m build
-```
-
-Option B (offline/phone-friendly, uses existing setuptools + wheel):
+**Important:** build with the modern `build` toolchain in a venv. The distro
+python's setuptools (68.x) names artifacts after the raw metadata name
+(`NeelSearchEngine-*`) and does not normalize the wheel's internal
+`.dist-info` directory — PyPI **rejects** both with HTTP 400 (see section 5).
+The current setuptools normalizes filenames and `.dist-info` to
+`neelsearchengine-*` while keeping the `NeelSearchEngine` display name in
+metadata.
 
 ```bash
 cd /root/projects/search-engine
-bash scripts/build_package.sh
+bash scripts/build_package.sh   # creates .buildvenv (gitignored), builds dist/
 ```
 
-Both produce `dist/NeelSearchEngine-0.2.2.tar.gz` and a wheel containing:
+Or manually (reuses binaries already built in `target/release`):
+
+```bash
+cd /root/projects/search-engine
+python3 -m venv .buildvenv
+.buildvenv/bin/pip install -U pip build
+NEEL_SKIP_RUST_BUILD=1 .buildvenv/bin/python -m build --outdir dist
+```
+
+Both produce `dist/neelsearchengine-<version>.tar.gz` and a wheel containing:
 
 - `neelsearch.py`, `SearchEngine.py`, `MultiShard.py`, `neel_afk.py`
 - `neel_search_bin/__init__.py`
@@ -74,7 +85,7 @@ python3 -m zipfile -l dist/*.whl
 ## 3. Publish to PyPI
 
 Create a PyPI API token at <https://pypi.org/manage/account/token/> with
-permission to upload the new `NeelSearchEngine` project, then either export it:
+permission to upload the `NeelSearchEngine` project, then either export it:
 
 ```bash
 export TWINE_USERNAME=__token__
@@ -82,7 +93,20 @@ export TWINE_PASSWORD=pypi-...   # never commit this value
 python3 -m twine upload dist/*
 ```
 
-or configure `~/.pypirc` and run `python3 -m twine upload dist/*`.
+or configure `~/.pypirc` (this phone already has one, mode 600, used for the
+v0.2.2 upload) and run:
+
+```bash
+python3 -m venv /tmp/opencode/twinevenv   # once; system pip is PEP 668-managed
+/tmp/opencode/twinevenv/bin/pip install twine
+cd /root/projects/search-engine
+/tmp/opencode/twinevenv/bin/twine check dist/*
+/tmp/opencode/twinevenv/bin/twine upload -r pypi dist/*
+```
+
+For a **new version**: bump `version` in `pyproject.toml` (and the Rust
+crates), `bash scripts/build_package.sh`, then upload as above. The build
+script fails loudly if artifact filenames are not PEP 503 normalized.
 
 After the upload succeeds, verify from any machine:
 
@@ -113,5 +137,8 @@ the target platform compatibility.
 | `cargo not found` during `pip install .` | `export PATH="$HOME/.cargo/bin:$PATH"` or install Rust; prebuilt wheels do not need Cargo |
 | `neel-multishard binary not found` | Use the installed package or `cargo build --release` in the repo; verify `python3 -c "import neel_search_bin; print(neel_search_bin.binary_path('neel-multishard'))"` |
 | `BackendUnavailable: No module named 'setuptools'` with `--no-build-isolation` | Drop `--no-build-isolation` (pip fetches setuptools/wheel) or install `setuptools wheel` in that venv |
-| `No matching distribution found` | The package has not been uploaded to PyPI yet, or your platform lacks a wheel; install from checkout/wheel or build from sdist |
+| `No matching distribution found` | Your platform lacks a wheel (only `manylinux_2_34_aarch64` + sdist are published); build on the target platform or install from the sdist (needs Cargo) |
 | Wheel installs but `pip` says wrong platform | Rebuild on the target platform; the local wheel is `manylinux_2_34_aarch64` only |
+| Upload `400 ... should contain the normalized project name 'neelsearchengine'` | Artifacts are named `NeelSearchEngine-*` (old setuptools). Rebuild via `scripts/build_package.sh` — current setuptools emits `neelsearchengine-*` filenames |
+| Upload `400 ... WHEEL not found at neelsearchengine-<version>.dist-info/WHEEL` | The wheel's internal `.dist-info` dir is not normalized (old setuptools). Renaming just the outer `.whl` file is **not** enough — rebuild with the modern toolchain |
+| `twine: command not found` / PEP 668 `externally-managed-environment` | System pip refuses installs; use a venv (`/tmp/opencode/twinevenv`) as shown in section 3 |

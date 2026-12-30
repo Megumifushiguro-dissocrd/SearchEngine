@@ -489,3 +489,68 @@ User request: "how can we add pip install NeelSearchEngine".
   or installing local wheel/`pip install .` now. Wheel built here is
   aarch64/glibc≥2.34 only; other platforms need their own wheel build or sdist
   with Cargo.
+
+## Session 10 — PyPI publish: v0.2.2 live (2026-12-30, ~09:55–10:25)
+
+Continuation task: check /root/.pypirc for a PyPI token; if present upload
+dist/* with twine and verify `pip install NeelSearchEngine`.
+
+- [phone] Token check: `/root/.pypirc` missing, no `TWINE_*`/`PYPI_*` env vars,
+  twine not installed; `pypi.org/pypi/NeelSearchEngine/json` → 404 (name still
+  free). Asked user how to proceed → chose the long-term route; user then
+  pasted a PyPI API token in chat. Stored it at `/root/.pypirc` (mode 600,
+  outside the repo, never committed).
+- [phone] Installed twine 7.0.0 in `/tmp/opencode/twinevenv` (system pip is
+  PEP 668 externally-managed). `twine check dist/*` passed for wheel + sdist.
+- [phone] Upload attempt 1 → **400**: filename must contain the PEP 503
+  normalized project name `neelsearchengine`, not `NeelSearchEngine`. Renamed
+  both dist files → attempt 2 → **400**: `WHEEL not found at
+  neelsearchengine-0.2.2.dist-info/WHEEL` — the wheel's internal `.dist-info`
+  directory must also be normalized; renaming only the outer filename is not
+  enough. Root cause: the Session 9 artifacts were built with distro
+  setuptools 68.1.2, which names artifacts and the internal dist-info after
+  the raw metadata name.
+- [phone] Fix: rebuilt both artifacts with the modern toolchain (`python -m
+  build` in a venv, `NEEL_SKIP_RUST_BUILD=1` reusing the verified 0.2.2
+  `target/release` binaries). Current setuptools emits
+  `neelsearchengine-0.2.2-py3-none-manylinux_2_34_aarch64.whl` +
+  `neelsearchengine-0.2.2.tar.gz` with normalized internal dist-info, while
+  METADATA keeps `Name: NeelSearchEngine` (brand display on PyPI; pip matches
+  names normalized per PEP 503, so `pip install NeelSearchEngine` works).
+- [phone] Pre-upload verification (fresh venv, new wheel): `neel-search
+  --version` / `neel-multishard --version` → 0.2.2;
+  `neel_search_bin.binary_path('neel-search')` → bundled site-packages binary
+  (verified from a neutral cwd — from the repo root the source tree shadows
+  the installed package); live search → 20 real results. `twine check` passed.
+- [phone] **Upload succeeded**: both files accepted; project live at
+  <https://pypi.org/project/NeelSearchEngine/0.2.2/>.
+- [phone] Post-publish verification:
+  - `GET https://pypi.org/pypi/NeelSearchEngine/json` (UA
+    NeoSearchEngine1.0/MozillaAndroind+11.9) → 200; name `NeelSearchEngine`,
+    version 0.2.2, both files listed.
+  - Fresh venv from /tmp (no repo on path): `pip install NeelSearchEngine` →
+    installed from PyPI; `neel-search`, `neel-multishard`, `neel-afk` all run;
+    `neelsearch`, `SearchEngine`, `MultiShard`, `neel_afk`, `neel_search_bin`
+    import; bundled binary path resolves.
+  - Live search from the PyPI-installed package: `MAX_RESULTS=2 neel-search
+    search "python programming language"` → count 2, providers bing-rss /
+    duckduckgo-lite / wikipedia all `ok`, real results (python.org).
+- [repo] `scripts/build_package.sh` rewritten: builds via gitignored
+  `.buildvenv` with the modern `build` toolchain so artifacts are always PEP
+  503 normalized; sanity-checks artifact names and fails loudly otherwise.
+  `.gitignore` adds `.buildvenv/`. Re-ran the script end-to-end successfully
+  (reproduced both normalized artifacts).
+- [repo] Docs updated to published reality: `PUBLISHING.md` (status block,
+  build-in-venv requirement + why, .pypirc/twine upload steps, new-version
+  flow, troubleshooting rows for both 400s + PEP 668), `README.md` (pip
+  install NeelSearchEngine first + PyPI link), `SETUP.md`, `TUTORIAL.md`
+  (no longer "not published yet"), this log.
+- [repo] Committed + pushed.
+- Security note: the API token was pasted into chat and is stored in
+  `/root/.pypirc` (600). Recommend rotating it at
+  <https://pypi.org/manage/account/token/> when convenient and updating
+  `.pypirc` (or moving future releases to GitHub trusted publishing).
+- Remaining limits: only the aarch64 Linux wheel + sdist are published (sdist
+  needs Cargo); x86_64/macOS/Windows users need CI-built wheels (not set up
+  yet); next release requires a version bump (PyPI blocks re-uploads of the
+  same version).

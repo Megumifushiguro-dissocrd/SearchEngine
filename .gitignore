@@ -6,3 +6,4 @@ afk_out/
 build/
 dist/
 *.egg-info/
+.buildvenv/

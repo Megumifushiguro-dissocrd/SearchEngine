@@ -42,22 +42,23 @@ New to the project? Follow the complete phone/on-device walkthrough in
 ## Install with pip
 
 ```bash
-# From this checkout (builds the Rust binaries into the wheel; needs Cargo):
+# From PyPI (prebuilt wheel — no Rust needed):
+pip install NeelSearchEngine
+
+# Or from this checkout (builds the Rust binaries into the wheel; needs Cargo):
 python3 -m pip install .
 
 # Or install a prebuilt local wheel:
 python3 -m pip install dist/*.whl
-
-# Once published to PyPI:
-pip install NeelSearchEngine
 ```
 
-The package name is **`NeelSearchEngine`**; the Python import stays
+The package is live on PyPI as **`NeelSearchEngine`**
+(<https://pypi.org/project/NeelSearchEngine/>); the Python import stays
 `from neelsearch import NeelSearchEngine`. Installing it also adds the
 `neel-search`, `neel-multishard`, and `neel-afk` commands. The wheel bundles
 both Rust binaries, so prebuilt wheels need no Rust toolchain. See
-[PUBLISHING.md](PUBLISHING.md) for build/publish instructions and the current
-PyPI status.
+[PUBLISHING.md](PUBLISHING.md) for build/publish instructions (artifact
+filenames must be PEP 503 normalized — `neelsearchengine-*`).
 
 ## Quick start
 

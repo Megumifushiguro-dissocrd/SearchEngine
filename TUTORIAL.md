@@ -96,8 +96,8 @@ python3 -m pip install --force-reinstall dist/*.whl
 The installed wheel contains both native binaries, so Rust/Cargo is only
 needed when installing from source or building a wheel. The local phone wheel
 is `manylinux_2_34_aarch64`; build on other platforms for other architectures.
-See [PUBLISHING.md](PUBLISHING.md) for uploading to PyPI (not published yet —
-requires a PyPI token/account).
+See [PUBLISHING.md](PUBLISHING.md) for uploading to PyPI (v0.2.2 is published:
+<https://pypi.org/project/NeelSearchEngine/>).
 
 ### First time (clone)
 
