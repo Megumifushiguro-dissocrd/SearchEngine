@@ -34,6 +34,34 @@ import neel_afk as _core
 DEFAULT_CONFIG_NAME = "afk_config.json"
 
 
+__all__ = ["MultiShard", "shard_counts_of"]
+
+
+def shard_counts_of(out: Any) -> dict[str, int]:
+    """Per-shard search counts from ANY search_many/search output shape.
+
+    - merge=True dict   -> its "shard_counts" map
+    - merge=False list  -> counts the "shard" field of each result block
+    - single search()   -> {"<its shard>": 1}
+    - None / unknown    -> {}
+
+    Never raises KeyError — the safe replacement for ``out["shard_counts"]``.
+    """
+    if isinstance(out, dict):
+        sc = out.get("shard_counts")
+        if isinstance(sc, dict):
+            return {str(k): int(v) for k, v in sc.items()}
+        s = out.get("shard")
+        return {str(s): 1} if s else {}
+    counts: dict[str, int] = {}
+    for r in out or []:
+        if isinstance(r, dict):
+            s = r.get("shard")
+            if s:
+                counts[str(s)] = counts.get(str(s), 0) + 1
+    return counts
+
+
 def _find_binary() -> str:
     env = os.environ.get("NEEL_MULTISHARD_BIN", "").strip()
     if env:
@@ -268,6 +296,17 @@ class MultiShard:
                 "merge": bool(merge),
             }
         )
+
+    def plan(self, queries) -> dict[str, Any]:
+        """Preview the exact Discord-style divide WITHOUT executing searches.
+
+        Returns {"queries_run", "skipped_empty", "shard_pool",
+        "capacity_per_shard", "wave_limit", "waves": [{"wave", "count",
+        "assignments": [{"index", "query", "shard", "shard_id"}]}], "note"} —
+        computed by the native binary (single source of truth; mirrors the
+        search_many dispatch).
+        """
+        return self._request({"op": "plan", "queries": [str(q) for q in queries]})
 
     def sleep_idle_shards(self) -> list[str]:
         resp = self._request({"op": "sleep_idle"})

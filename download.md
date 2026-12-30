@@ -81,7 +81,16 @@ This is rule **R1** below — it is not optional and has no exceptions.
   `error` — never present model guesses as searched facts.
 - **R9 — Use the fast tools for bulk work:** multiple topics → `.turbo(...)`
   (parallel batch + cross-query ranking); "research topic X" →
-  `.research(...)` (cited digest). Don't hand-roll query loops.
+  `.research(...)` (cited digest); sharded batches → MultiShard. Don't
+  hand-roll query loops.
+- **R10 — MultiShard contract:** sharded batches import as
+  `from MultiShard import MultiShard, shard_counts_of`. `shard_counts`
+  exists ONLY in `search_many(..., merge=True)` output — never index it on
+  single `.search()` results or `merge=False` arrays (that is a KeyError
+  bug); use `shard_counts_of(out)`, which handles every shape. Preview a
+  big divide with `.plan(queries)` before running it. Sharding is optional
+  infrastructure — include it only when the user wants sharded/batch
+  parallelism.
 
 ## 5. Quick start (the 30-second version)
 
@@ -135,18 +144,26 @@ r = bridge.ask("who is neel madanlal")  # search-grounded answer + citations
 - Honesty (R8): the LLM is instructed to answer ONLY from the numbered
   results with citations; failures give `answer: null` + `error`.
 
-### 6.3 `SearchAfk` / MultiShard — OPTIONAL sharding
+### 6.3 `MultiShard` / `SearchAfk` — OPTIONAL Discord-style sharding
 
 ```python
-from SearchEngine import SearchAfk
-afk = SearchAfk("afk_config.json")            # config: Sharding, MultiN_name,
-out = afk.search_many([...], limit=5, merge=True)   # MultiShard_capacity, ...
-print(out["shard_counts"])                    # Discord-style divide, e.g.
-afk.shutdown()                                # {"alpha": 10, "beta": 10}
+import MultiShard                                   # module form
+from MultiShard import MultiShard, shard_counts_of  # class + safe helper
 ```
 
+| API | What it does |
+|---|---|
+| `MultiShard(config)` / `.from_config(path\|dict)` | start the native shard manager (config: `Url`, `Sharding` = count or `"unlimited"`, `MultiShard_capacity` (default 10), `MultiN_name`/`MultiN_description` named shards, `MultiShard_sleep_after`/`Afk_time` idle sleep) |
+| `.search(query, limit, deep)` | one search on a shard |
+| `.search_many(queries, limit=10, deep=0, merge=False)` | divide a batch across shards. **`merge=True`** → dict with `shard_counts`, `shards_used`, `search_count`, `results` (deduped), `errors`. `merge=False` → list of per-query blocks (each has its `shard`) |
+| `.plan(queries)` | **preview the exact divide WITHOUT searching**: `shard_pool`, `capacity_per_shard`, `waves[].assignments[{index, query, shard, shard_id}]` |
+| `shard_counts_of(out)` | safe per-shard counts from ANY output shape (merge dict, array, single dict) — **never raises KeyError** |
+| `.status()` · `.sleep_idle_shards()` · `.close()` | shard states · force sleep · shutdown |
+
+`from SearchEngine import SearchAfk` wraps the same machinery with the AFK
+controller (`.search_many(...)`, `.shard_status()`, `.shutdown()`).
 `Afk_time` = idle seconds before sleep (governs shard sleep when
-`MultiShard_sleep_after` is unset). Details: `TUTORIAL.md` / `SETUP.md`.
+`MultiShard_sleep_after` is unset). Rule **R10** governs usage.
 
 ### 6.4 CLI cheat sheet
 
@@ -247,15 +264,17 @@ md = engine.research("who is neel madanlal", pages=2, fmt="md")["markdown"]
 print(md[:400])
 ```
 
-### T5 — Sharded batch (OPTIONAL MultiShard divide)
+### T5 — Sharded batch (OPTIONAL MultiShard divide, rule R10)
 
 ```python
-from SearchEngine import SearchAfk
+from MultiShard import MultiShard, shard_counts_of
 
-afk = SearchAfk("afk_config.json")
-out = afk.search_many(["who is neel madanlal"] * 20, limit=2, merge=True)
-print("shard_counts:", out["shard_counts"], "| errors:", out["errors"])
-afk.shutdown()
+mgr = MultiShard("afk_config.json")
+print("preview:", mgr.plan(["q1", "q2", "q3"])["shard_pool"])   # no searching yet
+out = mgr.search_many(["who is neel madanlal"] * 20, limit=2, merge=True)
+print("shard_counts:", shard_counts_of(out))   # e.g. {"alpha": 10, "beta": 10}
+print("errors:", out["errors"])
+mgr.close()
 ```
 
 ### T6 — LLM answers from live search (OPTIONAL — only if the user wants an LLM, R7)
@@ -309,7 +328,7 @@ print(api_search("rust programming")["count"])
 | `src/search.rs` | providers (DDG Lite, Bing RSS, Wikipedia), HTTP agent (timeouts, retries, exponential backoff, redirect limit), page fetcher, dedupe keys |
 | `src/turbo.rs` | turbo: bounded thread pool, cross-query aggregation, hit ranking, latency/throughput stats |
 | `src/research.rs` | research pipeline: search → parallel page fetch (reuses the turbo pool) → cited digest (JSON/Markdown) |
-| `src/multishard.rs` | shard workers, idle sleep/wake, named shards, RAM guard |
+| `src/multishard.rs` | shard workers, idle sleep/wake, named shards, RAM guard, `plan` divide preview |
 | `src/lib.rs` | in-memory cache, `ask`/`ask_deep`/`page` bindings |
 | `src/main.rs` | CLI + HTTP server |
 | `neelsearch.py` / `KittenBridge.py` / `MultiShard.py` / `SearchEngine.py` | thin Python shims (subprocess → native binary; bridge orchestration) |
@@ -328,7 +347,9 @@ implement search or fetch loops in Python.
 - [ ] `try/except RuntimeError` around engine calls (R5)
 - [ ] `if __name__ == "__main__":` demo prints real verifiable output (R6)
 - [ ] LLM answers restricted to provided results + citations (R8, when an LLM is used)
-- [ ] Bulk work uses turbo/research, not hand-rolled loops (R9)
+- [ ] Bulk work uses turbo/research/MultiShard, not hand-rolled loops (R9)
+- [ ] Sharded code follows R10: `merge=True` for `shard_counts` (or
+      `shard_counts_of(out)`), `.plan()` previews big divides
 
 *NeelSearchEngine — MIT licensed. The engine never invents results;
 generated code must never either.*

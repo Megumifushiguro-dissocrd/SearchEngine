@@ -1048,3 +1048,47 @@ is used when user wants LLM — KittenBridge is OPTIONAL according to user."
   1 source, 1.48s); `import KittenBridge` ✓; engine.turbo/.research/
   .search/.page all callable ✓; wrapper .research() live ✓ (1 source,
   pages_ok 1, 1.18s). Verification venv cleaned. Committed + pushed.
+
+## Session 17 — MultiShard first-class: plan preview + shard_counts_of + rule R10 (2026-12-30, ~20:40–21:15)
+
+User report: `gemini_multishard.py` on Termux raised `KeyError: 'shard_counts'`
+(line 28). Proven diagnosis: shard_counts exists ONLY in `search_many(merge=True)`
+output (added 0.2.5, commit e837896); single `search()` dicts and `merge=False`
+lists lack it — plus the Termux repo checkout may be stale. (The pasted
+`**Yes.**:: command not found` was chat text accidentally pasted into bash —
+harmless.) User follow-up: "add Import MultiShard + some complex code and
+rules, now work, when you done then ping me."
+
+- [repo] Native `plan` op — single source of truth (no Python logic drift):
+  src/multishard.rs pure `planned_pool_names` (mirrors ensure_shards naming:
+  existing → named cycle → shard-{idx} → collision suffix) + `wave_plan`
+  (mirrors search_many wave chunking + round-robin); `MultiShard::plan()`
+  composes the preview envelope (queries_run, skipped_empty, sharding,
+  shard_pool, capacity_per_shard, wave_limit, waves[].assignments
+  [{index,query,shard,shard_id}], note); stdio "plan" op wired in
+  src/bin/neel-multishard.rs. 2 new Rust unit tests.
+- [repo] MultiShard.py shim: `.plan(queries)` passthrough + module-level
+  `shard_counts_of(out)` — safe per-shard counts from ANY output shape
+  (merge dict / array / single dict / None; NEVER a KeyError — the direct
+  fix for the user's bug class) + `__all__`.
+- [repo] test_multishard.py: +2 tests (plan preview without searching via
+  the native binary; shard_counts_of every shape).
+- [repo] download.md: section 6.3 rewritten as the full MultiShard API
+  reference (import forms, method table incl. plan/shard_counts_of, merge
+  semantics); NEW RULE **R10** (MultiShard contract: shard_counts only with
+  merge=True, else use shard_counts_of — never index arrays/single dicts;
+  plan() previews big divides; sharding only when the user wants it);
+  R9 updated; T5 template now uses plan + shard_counts_of; checklist +
+  Rust-core map updated.
+- [phone] Verification: cargo fmt --check ✓; cargo test --locked → **57
+  passed** (55 + 2) + 1 doc test, no warnings ✓; cargo build --release
+  --locked ✓ (1m36s); python unittest → **48 OK** (46 + 2) ✓.
+- [phone] Live demos: plan() preview without executing searches (pool
+  [alpha, beta], capacity 10, wave_limit 20, q1→alpha q2→beta …); 20×
+  "Who is Neel Madanlal" merge → shard_counts {alpha: 10, beta: 10},
+  errors 0, shard_counts_of matches. Mid-demo the :8080 engine process was
+  found dead (Android reaped the background process; connection-refused —
+  MultiShard reported it honestly); restarted via setsid (survives shell
+  reaping), health 0.2.7, clean rerun done.
+- Note: unreleased — ships with the next version bump (0.2.8) on the
+  user's go-ahead.

@@ -199,6 +199,18 @@ fn run_stdio(manager: MultiShard) -> u8 {
                 let merge = req.get("merge").and_then(|v| v.as_bool()).unwrap_or(false);
                 manager.search_many(&queries, limit, deep, merge)
             }
+            "plan" => {
+                let queries: Vec<String> = req
+                    .get("queries")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                manager.check_ram().map(|_| manager.plan(&queries))
+            }
             "sleep_idle" => Ok(json!({"slept": manager.sleep_idle_shards()})),
             "check_ram" => manager.check_ram().map(|_| json!({"ok": true})),
             "close" => {

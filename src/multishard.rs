@@ -862,6 +862,51 @@ impl MultiShard {
         Ok(result)
     }
 
+    /// Preview the exact Discord-style divide WITHOUT executing searches.
+    /// Mirrors the search_many dispatch (pool sizing, shard naming, wave
+    /// chunking, round-robin assignment) — single source of truth.
+    pub fn plan(&self, queries: &[String]) -> Value {
+        let qs: Vec<String> = queries
+            .iter()
+            .map(|q| q.trim().to_string())
+            .filter(|q| !q.is_empty())
+            .collect();
+        let cap = self.inner.config.capacity.max(1);
+        let named_len = self.inner.config.named_shards.len();
+        let pool_len = match self.inner.config.sharding {
+            Sharding::Count(n) => n,
+            Sharding::Unlimited => named_len.max(1).max((qs.len() + cap - 1) / cap),
+        };
+        let existing: Vec<String> = self
+            .inner
+            .shards
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
+        let named_names: Vec<String> = self
+            .inner
+            .config
+            .named_shards
+            .iter()
+            .map(|d| d.name.clone())
+            .collect();
+        let names = planned_pool_names(&existing, &named_names, pool_len);
+        let waves = wave_plan(&qs, &names, cap);
+        json!({
+            "op": "plan",
+            "queries_run": qs.len(),
+            "skipped_empty": queries.len().saturating_sub(qs.len()),
+            "sharding": self.inner.config.sharding.to_json(),
+            "shard_pool": names,
+            "capacity_per_shard": cap,
+            "wave_limit": (names.len() * cap).max(1),
+            "waves": waves,
+            "note": "preview only — no searches executed; mirrors the native search_many dispatch",
+        })
+    }
+
     pub fn search_many(
         &self,
         queries: &[String],
@@ -987,6 +1032,49 @@ impl Drop for MultiShard {
     fn drop(&mut self) {
         close_inner(&self.inner, true);
     }
+}
+
+/// Mirror `ensure_shards` naming for a hypothetical pool of `pool_len`
+/// shards (pure, no side effects): existing names win, then the named-shard
+/// cycle, then `shard-{idx}` defaults, with `{name}-{idx}` collision
+/// suffixes.
+fn planned_pool_names(existing: &[String], named: &[String], pool_len: usize) -> Vec<String> {
+    let mut names: Vec<String> = existing.to_vec();
+    while names.len() < pool_len {
+        let idx = names.len() + 1;
+        let mut name = if !named.is_empty() {
+            named[(idx - 1) % named.len()].clone()
+        } else {
+            format!("shard-{idx}")
+        };
+        if names.iter().any(|n| *n == name) {
+            name = format!("{name}-{idx}");
+        }
+        names.push(name);
+    }
+    names
+}
+
+/// Mirror `search_many` wave chunking + round-robin assignment (pure).
+fn wave_plan(qs: &[String], names: &[String], cap: usize) -> Vec<Value> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let wave_limit = (names.len() * cap.max(1)).max(1);
+    qs.chunks(wave_limit)
+        .enumerate()
+        .map(|(w, chunk)| {
+            let assignments: Vec<Value> = chunk
+                .iter()
+                .enumerate()
+                .map(|(idx, q)| {
+                    let s = idx % names.len();
+                    json!({"index": idx, "query": q, "shard": names[s], "shard_id": s + 1})
+                })
+                .collect();
+            json!({"wave": w, "count": chunk.len(), "assignments": assignments})
+        })
+        .collect()
 }
 
 fn ensure_shards(inner: &Arc<Inner>, count: usize) -> Vec<Arc<Shard>> {
@@ -1727,5 +1815,42 @@ mod tests {
         assert!(out["error"].as_str().unwrap().contains("memory budget"));
         mgr.close();
         stop.store(true, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn planned_pool_names_mirror_ensure_shards() {
+        assert_eq!(
+            planned_pool_names(&[], &[], 3),
+            vec!["shard-1", "shard-2", "shard-3"]
+        );
+        let named = vec!["alpha".to_string(), "beta".to_string()];
+        assert_eq!(planned_pool_names(&[], &named, 2), vec!["alpha", "beta"]);
+        assert_eq!(
+            planned_pool_names(&["alpha".to_string(), "beta".to_string()], &named, 3),
+            vec!["alpha", "beta", "alpha-3"]
+        );
+        assert_eq!(
+            planned_pool_names(&["a".to_string(), "b".to_string(), "c".to_string()], &[], 2),
+            vec!["a", "b", "c"]
+        );
+    }
+
+    #[test]
+    fn wave_plan_divides_round_robin_in_waves() {
+        let names = vec!["alpha".to_string(), "beta".to_string()];
+        let qs: Vec<String> = (0..5).map(|i| format!("q{i}")).collect();
+        let waves = wave_plan(&qs, &names, 2); // wave_limit 4 -> 4 + 1
+        assert_eq!(waves.len(), 2);
+        assert_eq!(waves[0]["count"], json!(4));
+        let a: Vec<&str> = waves[0]["assignments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["shard"].as_str().unwrap())
+            .collect();
+        assert_eq!(a, vec!["alpha", "beta", "alpha", "beta"]);
+        assert_eq!(waves[1]["count"], json!(1));
+        assert_eq!(waves[1]["assignments"][0]["query"], json!("q4"));
+        assert!(wave_plan(&qs, &[], 2).is_empty());
     }
 }

@@ -314,6 +314,43 @@ class MultiShardRuntimeTests(unittest.TestCase):
             finally:
                 mgr.close()
 
+    def test_plan_previews_divide_without_searching(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = make_manager(
+                tmp,
+                Sharding=2,
+                Multi1_name="alpha",
+                Multi2_name="beta",
+                MultiShard_log="",
+            )
+            try:
+                p = mgr.plan([f"q{i}" for i in range(5)])
+                self.assertEqual(p["queries_run"], 5)
+                self.assertEqual(p["shard_pool"][:2], ["alpha", "beta"])
+                self.assertEqual(p["capacity_per_shard"], 2)
+                self.assertEqual(sum(w["count"] for w in p["waves"]), 5)
+                shards = {a["shard"] for w in p["waves"] for a in w["assignments"]}
+                self.assertTrue(shards <= {"alpha", "beta"})
+            finally:
+                mgr.close()
+
+    def test_shard_counts_of_handles_every_shape(self):
+        import MultiShard as ms_mod
+
+        self.assertEqual(
+            ms_mod.shard_counts_of({"shard_counts": {"alpha": 3, "beta": 2}}),
+            {"alpha": 3, "beta": 2},
+        )
+        arr = [
+            {"shard": "alpha"},
+            {"shard": "beta"},
+            {"shard": "alpha"},
+            {"query": "no shard"},
+        ]
+        self.assertEqual(ms_mod.shard_counts_of(arr), {"alpha": 2, "beta": 1})
+        self.assertEqual(ms_mod.shard_counts_of({"shard": "alpha"}), {"alpha": 1})
+        self.assertEqual(ms_mod.shard_counts_of(None), {})
+
     def test_twenty_queries_divide_across_two_shards_discord_style(self):
         with tempfile.TemporaryDirectory() as tmp:
             mgr = make_manager(
