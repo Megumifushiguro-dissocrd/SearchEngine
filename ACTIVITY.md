@@ -1038,3 +1038,13 @@ is used when user wants LLM — KittenBridge is OPTIONAL according to user."
 - [repo] Version bumped to 0.2.7 (pyproject + Cargo + lock); committed,
   tagged v0.2.7, pushed — CI trusted publishing runs; verification
   appended on completion.
+- [repo] (~20:20) v0.2.7 verified: CI run 52816050993 all jobs ✓ (Test,
+  Build x86_64, Build aarch64, Publish — trusted publishing, no token).
+  PyPI latest = 0.2.7 with aarch64+x86_64 wheels (2942/3081 KB) + sdist
+  (131 KB). First install attempt resolved 0.2.6 from the lagging simple
+  index (no research subcommand / no KittenBridge — the known propagation
+  pattern); the retry installed 0.2.7 cleanly. Verified from the fresh
+  venv: research CLI markdown digest ✓ ("# Research digest: rust release",
+  1 source, 1.48s); `import KittenBridge` ✓; engine.turbo/.research/
+  .search/.page all callable ✓; wrapper .research() live ✓ (1 source,
+  pages_ok 1, 1.18s). Verification venv cleaned. Committed + pushed.
