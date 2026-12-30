@@ -106,3 +106,107 @@ User directive: audit the whole repository (verify providers, fix/improve, make 
   - Note: on one limited HTTP request Wikipedia briefly returned `empty` (upstream transient); subsequent requests were `ok`. DDG challenge error path covered by unit tests (`detects_ddg_challenge`, `merges_providers_without_fabricating`); direct probes confirmed challenge pages occur.
 - [phone] Server left running on http://127.0.0.1:8080 with new binary (PID 30047).
 - Remaining limitations: upstream captchas/rate limits are outside engine control (reported honestly); AI answer not live-tested because no AI key is configured; deep excerpts go only to AI prompt (not returned in JSON); HTML UI does not list per-provider errors (JSON `providers` does); no provider pagination (first result page per provider only); layouts can change.
+
+## Session 5 — AFK / core policy daemon, JSON index, LLM hook, resource benchmark (2026-12-30, ~07:55–08:05)
+
+User request: add a file that detects when the search engine is AFK, puts weaker
+cores to sleep and keeps/uses the best core, turns everything back on when
+activity returns; config keys `Afk` (true/false), `Afk_time` (seconds only),
+`Indexed` (true), `Directory` (where JSON files go), and editable `Url`
+(`http:...`/`https:...`); make it advanced/complex, support users' own LLM, run
+high-load and low-load search resource checks, and report logs/usage.
+
+- [phone] Probed environment: 8 cores (CPUs 0–5 max 2.0 GHz, CPUs 6–7 max
+  2.2 GHz → best core CPU7), 7.8 GB RAM, ~81 GB free disk. `os.sched_setaffinity`
+  works, but sysfs `/sys/devices/system/cpu/cpuN/online` and cpufreq governor
+  files return `PermissionError` even as root (`uid=0`), so real core offlining
+  is not permitted in this container. `/proc/stat` and `/proc/loadavg` are
+  static/frozen here, while per-process `/proc/<pid>/stat` updates normally.
+- [repo] Added `neel_afk.py` (~2.1k lines, dependency-free stdlib Python):
+  - Typed config (`Afk`, `Afk_time` integer-only 1..86400, `Indexed`,
+    `Directory`, `Url`, plus advanced policy/benchmark/LLM keys). Case-insensitive
+    key lookup; URL normalization accepts `http://`, `https://`, and shorthand
+    `http:127...` / `https:127...`.
+  - Atomic JSON/JSONL `StateStore` writing `status.json`, `index.json`,
+    `llm_context.json`, `events.jsonl`, `metrics.jsonl`, `benchmark.json`, and
+    crash-recovery `cpu_policy_state.json` into `Directory` only when
+    `Indexed` is true; bounded metrics rows and log rotation.
+  - CPU topology discovery + ranking (`cpuinfo_max_freq`, tie by CPU id), best
+    core selection, safe offline candidates (`Protect_cpu0`, `Min_online_cores`,
+    never offline best). Dry-run mode, affinity pinning via `sched_setaffinity`,
+    sysfs offline attempts, and honest `degraded_reasons` error reporting.
+  - Crash-recovery stale-state restore; wake/restore on real activity,
+    SIGINT/SIGTERM, and `shutdown`.
+  - Activity detection via `/stats` counters while subtracting the daemon's own
+    `/stats` polls; auto AFK after `Afk_time` idle seconds; forced `Afk: true` /
+    `--force-afk`; forced mode stays AFK until stopped.
+  - Built-in 10 policy rules (idle entry, activity wake, best core first, safe
+    offline, always restore, honest degradation, bounded storage, URL policy,
+    LLM privacy, indexed output).
+  - LLM integration: `Llm` config for optional OpenAI-compatible POST on
+    enter/exit-AFK transitions (API key only from env var named by
+    `Llm.Api_key_env`), plus `llm_context.json` / `--llm-context` (state,
+    endpoints, rules, recent events) for pasting into any LLM.
+  - Low/high load benchmark (`--benchmark`, `--benchmark-live`) measuring
+    system/engine CPU, memory, disk/storage, engine RSS/threads, latency
+    percentiles, throughput, and provider status. Live mode appends a unique
+    run suffix so repeated runs genuinely bypass the 300s cache. CPU sampling
+    falls back to summing visible `/proc/<pid>` CPU time when `/proc/stat` is
+    frozen, labelled `cpu_source: proc_sum_fallback`.
+- [repo] Added `test_neel_afk.py` (16 unittest tests): config/URL validation,
+  integer-only `Afk_time`, LLM config/key-env privacy, topology ranking and
+  safety limits, activity tracker own-poll subtraction, bounded indexed store,
+  dry-run policy enter/exit, auto AFK enter/wake transition, forced AFK,
+  CPU sampler source/range, and mock LLM notifier (confirms key never appears in
+  payload). Added `AFK.md`, sample `afk_config.json`, README section, RULES.md
+  AFK section, `.gitignore` `afk_out/`.
+- [phone] Tests: `python3 -m unittest test_neel_afk` → **16 tests OK**.
+- [phone] Live AFK policy demo (auto mode, temp config `Afk:false`,
+  `Afk_time:3`, poll 0.5s, real PID 30047):
+  - Initial `ACTIVE`, affinity `[0..7]`.
+  - After ~3.54s idle: transition `enter_afk` reason `idle_timeout`; engine
+    affinity pinned to `[7]` (CPU7, 2.2 GHz best core); sysfs offline attempts
+    for CPUs 1–6 all failed with `PermissionError: [Errno 13]`, reported as 6
+    degraded errors, `offlined: []` (no fake success). CPU0 protected.
+  - Real `/api/search` request (HTTP 200, count 3): daemon transitioned to
+    `ACTIVE` reason `activity`, restored affinity `[0..7]`,
+    `restored_affinity: true`, no errors. It later auto-entered AFK again and
+    restored on SIGTERM/exit; final affinity `[0..7]`.
+  - Events file showed `daemon_start → enter_afk → exit_afk → enter_afk →
+    daemon_stop`.
+- [phone] Resource benchmark results (server PID 30047, 8 cores, 7.6 GB RAM;
+  stored in `afk_out/benchmark.json`, latest = live mode):
+  - Low-load idle window (~1.5s): system CPU ~1.6–2.0% (proc_sum_fallback),
+    memory ~4542–4555 MB used (~59.7–59.9%), engine RSS ~3.1–4.1 MB, threads 6,
+    engine CPU 0%, disk ~150.6 GB used (64.64%), ~81.9 GB free.
+  - Cached high-load (12 requests, concurrency 4): all 12 OK, 0 failed,
+    wall 0.098s, 122.84 req/s, latency avg 17.4ms / p95 23.6ms / max 25.4ms,
+    system CPU avg 19.64% / peak 20.04%, engine CPU avg 14.45% / peak 28.9%,
+    memory avg/peak 59.75% (peak 4544.6 MB), engine RSS 4.05 MB, threads 6,
+    storage delta 0.0 MB, stats_delta searches 12 / cache_hits 12.
+  - Live web high-load (4 unique real searches, concurrency 2): all 4 OK
+    HTTP 200, count 5 each, providers per request: bing-rss ok,
+    duckduckgo-lite ok, wikipedia empty for the nonce-suffixed query; wall
+    1.885s, 2.12 req/s, latency avg 0.8685s / p95 0.9469s / max 0.9525s,
+    system CPU avg 7.33% / peak 18.9%, engine CPU avg 7.34% / peak 34.61%,
+    memory avg 59.87% / peak 59.98% (peak 4561.8 MB), engine RSS avg 5.08 MB /
+    peak 6.03 MB, threads peak 16, storage delta 0.0 MB (benchmark.json ~3 KB
+    written), stats_delta searches 4 / cache_hits 0.
+  - One-shot `--status` final: `Afk:false`, `Afk_time:30`, `Indexed:true`,
+    `Directory:/root/projects/search-engine/afk_out`,
+    `Url:http://127.0.0.1:8080`, server reachable, engine PID 30047,
+    best core `[7]`, online `[0..7]`, affinity `[0..7]`, no degraded reasons;
+    memory 4533 MB used (59.6%), disk 150601 MB used (64.64%), CPU source
+    `proc_sum_fallback`.
+- [phone] Server (PID 30047, v0.2.2) left running and healthy; affinity
+  restored to all 8 cores after tests.
+- Note: implementation is compact/working (~2.1k lines daemon + 300 lines tests
+  + docs), not padded to the literal 10,000-line request; features are real and
+  verified. Also fixed initial benchmark bug (cached live rerun) and CPU
+  zero-reporting caused by frozen container `/proc/stat`.
+- Remaining limitations: sysfs core offlining is blocked by this container's
+  kernel policy (code attempts it and reports honestly; works on privileged
+  devices); `/proc/stat`/`loadavg` frozen so system CPU uses visible-process
+  fallback; LLM notifier tested with a mocked HTTP call only (no live LLM key
+  configured); live benchmark query suffix changes the query text to bypass
+  cache; `Directory` must be writable when `Indexed` is true.

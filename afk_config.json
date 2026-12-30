@@ -1,0 +1,30 @@
+{
+  "Afk": false,
+  "Afk_time": 30,
+  "Best_cores": 1,
+  "Cooldown_seconds": 1,
+  "Directory": "./afk_out",
+  "Dry_run": false,
+  "Engine_pid": 0,
+  "Indexed": true,
+  "Insecure_tls": false,
+  "Llm": {
+    "Api_key_env": "OPENAI_API_KEY",
+    "Enabled": false,
+    "Model": "llama3.2",
+    "Send_on_transition": true,
+    "Timeout": 10.0,
+    "Url": "http://127.0.0.1:11434/v1/chat/completions"
+  },
+  "Log_interval": 10.0,
+  "Log_level": "INFO",
+  "Max_log_mb": 10.0,
+  "Max_metrics_rows": 2000,
+  "Metrics_interval": 5.0,
+  "Min_online_cores": 1,
+  "Poll_interval": 2.0,
+  "Protect_cpu0": true,
+  "Sleep_cores": true,
+  "Stats_timeout": 3.0,
+  "Url": "http://127.0.0.1:8080"
+}

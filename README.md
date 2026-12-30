@@ -22,6 +22,8 @@ why in the `providers` map, and never fabricates results.
 - 🕳️ **Deep mode** — `?deep=N` / `--deep N` fetches the top N result pages (max 10) in parallel and feeds excerpts to the AI
 - ⚡ **In-memory cache** — repeat queries answered instantly (`CACHE_TTL`, default 300s; keyed by query + limit + deep mode; bounded to 512 entries)
 - 🤖 **AI answers** — optional cited summaries via Google Gemini or any OpenAI-compatible API; prompt restricts answers to retrieved sources and disclaims outside knowledge
+- 😴 **AFK core policy** — optional `neel_afk.py` daemon detects engine idle time, pins `neel-search` to the best CPU core(s), attempts to sleep weaker cores, wakes/restores on activity, and writes JSON status/index/LLM context into a configurable directory (see [AFK.md](AFK.md))
+- 📊 **Load & resource benchmark** — `neel_afk.py --benchmark` measures low-load vs high-load searching (CPU, memory, disk/storage, engine RSS/threads, latency) and saves `benchmark.json`
 - 🧩 **Every interface** — web UI, JSON API (CORS-open), CLI, Rust library, Python wrapper
 - 🧪 **Unit tests** — `cargo test` covers parsers, URL validation, dedupe, provider merge/reporting, and HTML/entity handling
 - 🪶 **Tiny stack** — `tiny_http` + `ureq` + `scraper`, single stripped binary, no database
@@ -104,6 +106,50 @@ let page = NeelSearchEngine::new().page("https://example.com")?;
 📜 See [RULES.md](RULES.md) for the identity/config block and the rules AI
 agents should follow. Users may pair it with their own AI keys
 (`GEMINI_API_KEY` / `OPENAI_API_KEY`) for automatic cited answers.
+
+## AFK core policy, JSON index & LLM integration
+
+`neel_afk.py` is an optional dependency-free Python service that supervises a
+running `neel-search` server. Configure it with `afk_config.json` (or your own
+path via `--config` / `NEEL_AFK_CONFIG`):
+
+```json
+{
+  "Afk": false,
+  "Afk_time": 30,
+  "Indexed": true,
+  "Directory": "./afk_out",
+  "Url": "http://127.0.0.1:8080"
+}
+```
+
+- `Afk` — `true` forces AFK mode on start; `false` auto-detects idle time.
+- `Afk_time` — idle seconds (integer only) before entering AFK.
+- `Indexed` — write JSON/JSONL artifacts into `Directory` when `true`.
+- `Directory` — where `status.json`, `index.json`, `llm_context.json`,
+  `events.jsonl`, `metrics.jsonl` and `benchmark.json` are written.
+- `Url` — engine base URL; `http://...`, `https://...`, and shorthand
+  `http:127.0.0.1:8080` are accepted.
+
+When AFK starts after inactivity, the daemon ranks CPU cores by max frequency,
+pins the `neel-search` process to the best core(s) with `sched_setaffinity`, and
+tries to offline weaker cores through `/sys/devices/system/cpu/cpuN/online`
+(subject to `Best_cores`, `Protect_cpu0`, `Min_online_cores` safety settings).
+Real search/API activity wakes it instantly and restores affinity/cores.
+Kernel permission limits are reported honestly in `degraded_reasons`; they are
+never faked. Optional `Llm` config can POST the same state context to any
+OpenAI-compatible endpoint (API key read only from an env var), and
+`llm_context.json` / `--llm-context` can be pasted into any LLM.
+
+```bash
+python3 neel_afk.py --init-config afk_config.json
+python3 neel_afk.py --status
+python3 neel_afk.py --benchmark --benchmark-requests 12 --benchmark-concurrency 4
+python3 neel_afk.py --benchmark --benchmark-live --benchmark-requests 4 --benchmark-concurrency 2
+python3 -m unittest -v test_neel_afk
+```
+
+Full config, rules, outputs and LLM hook details: [AFK.md](AFK.md).
 
 ## How it works
 

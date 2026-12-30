@@ -33,6 +33,7 @@ enrichment: duckduckgo instant answer (instant field, concurrently) + /suggest a
 deep_fetch: supported      # ?deep=N / --deep N fetches top N pages (max 10) into the AI context
 page_fetch: enabled        # /page?url=... returns readable text; reports final URL and truncated flag
 observability: enabled     # /health and /stats endpoints
+afk_service: optional      # neel_afk.py: idle -> pin best core(s) + try sleep weak cores; activity -> restore; JSON index + LLM context; honest degraded_reasons
 cors: open                 # Access-Control-Allow-Origin: *
 tests: enabled             # cargo test covers parsers, URL validation, dedupe, merge/reporting, entity/HTML handling
 user_agent: NeoSearchEngine1.0/MozillaAndroind+11.9
@@ -58,6 +59,45 @@ forbidden: >
 | HTTP health / stats | `GET http://127.0.0.1:8080/health` · `GET http://127.0.0.1:8080/stats` |
 
 Build once with `cargo build --release` (binary: `target/release/neel-search`).
+
+## AFK policy service (optional)
+
+`neel_afk.py` supervises the running server configured by `afk_config.json`
+(keys `Afk`, `Afk_time` in integer seconds, `Indexed`, `Directory`, `Url`;
+`http://`, `https://` and shorthand `http:127...` URLs accepted). It polls
+`/stats` without counting its own polls, enters AFK after `Afk_time` idle
+seconds, pins the engine to the best core(s) by max frequency, and attempts to
+offline weaker cores. Real search/API activity wakes it and restores the prior
+affinity/cores; SIGINT/SIGTERM/exit and stale-state recovery do the same.
+
+Rules for agents using or reporting on it:
+
+1. **Never claim cores were offlined unless `offlined`/`woke` confirm it.** If
+   `degraded_reasons` is non-empty (e.g. sysfs `PermissionError`), report the
+   exact limitation; affinity pinning and core sleeping are separate.
+2. **Treat `status.json`, `events.jsonl`, `metrics.jsonl` and `benchmark.json`
+   as observed data.** Do not invent CPU/memory/storage numbers; quote the
+   measured fields and `cpu_source` (`proc_stat` or `proc_sum_fallback`).
+3. **When `Indexed` is true, artifacts are written atomically to `Directory`.**
+   Do not edit or fabricate them; re-run the daemon/benchmark to refresh.
+4. **LLM keys come only from the env var named by `Llm.Api_key_env`.** Never
+   print, log or store the key; `llm_context.json` and notifications contain
+   state/rules/endpoints, not secrets.
+5. **Wake behavior:** a real `/api/search` (or other counted API request) wakes
+   AFK mode; a forced `Afk: true` / `--force-afk` stays in AFK until stopped or
+   reconfigured.
+
+Commands:
+
+```bash
+python3 neel_afk.py --status          # one observational status JSON
+python3 neel_afk.py --llm-context     # context to inject into any LLM
+python3 neel_afk.py --benchmark       # cached low/high load benchmark
+python3 neel_afk.py --benchmark --benchmark-live   # real web-search load
+python3 -m unittest -v test_neel_afk
+```
+
+Full reference: [AFK.md](AFK.md).
 
 ## Output format
 
