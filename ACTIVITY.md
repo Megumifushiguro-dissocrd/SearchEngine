@@ -768,3 +768,13 @@ requests arrive, the system goes to sleep. "And now make the changes."
   MultiShard_sleep_after 30.0 — consistent; explicit key wins). The change
   is not on PyPI yet (0.2.4 binaries predate it) — a 0.2.5 release awaits
   the user's go-ahead.
+- [repo] (~14:10) v0.2.5 released via CI trusted publishing (user asked how to
+  update via pip → release cut: commit ca0c29d, tag v0.2.5, run 52763234756,
+  all jobs ✓). PyPI now serves neelsearchengine-0.2.5 aarch64+x86_64 wheels +
+  sdist. Verified: JSON API and simple index propagated ~1 min apart (normal);
+  fresh venv `pip install --no-cache-dir NeelSearchEngine` → 0.2.5;
+  `neel-search`/`neel-multishard --version` → 0.2.5; functional check from the
+  installed package: 2-query merge → `shard_counts: {'alpha': 1, 'beta': 1}`,
+  errors []. Termux upgrade path given: `pip install --upgrade NeelSearchEngine`
+  (sdist native rebuild) or `git pull && pip install . --force-reinstall` from
+  ~/SearchEngine.
