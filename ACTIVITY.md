@@ -308,3 +308,78 @@ on-device LLM setup docs matching NeelSearchEngine.
   from Session 5 unchanged; `MultiShard` shards are in-process workers on the
   single engine server, not separate OS processes; provider rate limits still
   apply. Implementation is ~1.3k lines of new Python (not padded to 10,000).
+
+## Session 7 — MultiShard rewritten as native Rust (`neel-multishard`) (2026-12-30, ~08:40–09:05)
+
+User request: "Make it .rs soo it would be lightweighted" — port the Python
+MultiShard sharding implementation to Rust so it runs as a small native binary
+without Python worker threads while keeping the existing Python imports/config.
+
+- [repo] Added `src/multishard.rs` (~1630 lines) to the `neel-search` crate:
+  - Native config parser for the same `afk_config.json` keys: `Url`,
+    `Sharding` (positive count or `unlimited`/`auto`/`0`), `MultiShard_log`
+    (optional; missing/empty = no logs), `MultiShard_sleep_after`,
+    `MultiShard_capacity` (default 10), `MultiShard_memory_mb` (default 10 MB),
+    `Ram_limit_percent` (default 95), `Description`, `MultiN_name` /
+    `MultiN_description` / `MultiN_desc` / `MultiN` object entries, `Http_timeout`.
+    `Insecure_tls: true` is rejected honestly (native TLS validation only).
+  - Rust `MultiShard` API: per-shard worker threads with `sleeping`/`active`
+    state, wake/sleep counters, idle watchdog sleeping workers after
+    `MultiShard_sleep_after`, 10-search/10 MB per-shard limits, unlimited shard
+    growth `ceil(queries / capacity)`, merged/deduped `search_many`, shard log
+    JSONL only when configured, event ring buffer, `status()`, `close()`/Drop,
+    RAM guard reading `/proc/meminfo` (records `ram_limit_reached`, closes, API
+    returns `RamError`; CLI exits 137).
+  - No new Cargo dependencies (reuses existing `ureq`, `serde_json`); Rust unit
+    tests (7 new, total 29 lib tests + 1 doc test).
+- [repo] Added `src/bin/neel-multishard.rs` (~300 lines): native CLI
+  `--config`, `-q/--query` (repeat), `--limit`, `--deep`, `--merge`, `--status`,
+  `--sleep-after`, `--timeout`, `--stdio` JSON-lines mode for wrappers, help/version.
+  Built by `cargo build --release` as `target/release/neel-multishard`.
+- [repo] Replaced `MultiShard.py` (724 lines) with a thin ~324-line shim that
+  launches `neel-multishard --config … --stdio` and forwards
+  `status/search/search_many/sleep_idle_shards/check_ram/close` JSON lines. Keeps
+  `import MultiShard`, `from SearchEngine import SearchAfk`, and `SearchAfk`
+  sharded search working; supports config path / dict (canonical or snake_case)
+  / `AfkConfig`, and maps RAM errors back to `neel_afk.RamLimitExceeded`.
+  Binary lookup: `NEEL_MULTISHARD_BIN`, local `target/release` then
+  `target/debug`, then PATH.
+- [repo] Updated `test_multishard.py`: local fake HTTP engine + native binary
+  integration tests (config/named shards, snake_case dict, Sharding validation,
+  optional/no logs, wake→idle→wake transitions, unlimited scaling 5/2→3 shards
+  and 11/10→2 shards, 0.1 MB budget guard, RAM guard via stdio + CLI exit 137,
+  `SearchAfk` import/search/status/shutdown, Python controller RAM mock).
+- [repo] Updated `README.md`, `AFK.md`, `RULES.md`, `SETUP.md` to document the
+  native Rust `neel-multishard` binary, Python shim, build command, CLI flags,
+  and troubleshooting.
+- [phone] Tests: `/root/.cargo/bin/cargo test` → **29 unit tests (incl. 7 new
+  MultiShard tests) + 1 doc test passed**; `python3 -m unittest test_neel_afk
+  test_multishard` → **29 tests OK**. `cargo build --release` clean (no warnings).
+- [phone] Release binaries: `target/release/neel-multishard` **2.2 MB**,
+  `neel-search` 3.4 MB (stripped + LTO).
+- [phone] Live native CLI against running engine `http://127.0.0.1:8080`
+  (PID 30047 v0.2.2): `--status` showed `Sharding=2`, capacity 10, 10 MB/shard,
+  sleep 30s, RAM limit 95, `MultiShard_log=None`, named shards `alpha`/`beta`
+  with descriptions. Live `--merge` for `rust release` + `python release` limit
+  3 returned 6 unique results across `shards_used=['alpha','beta']`, errors [],
+  e.g. `https://releases.rs/` (alpha), `https://www.python.org/downloads/latest/`
+  (beta).
+- [phone] Live stdio shim: initial `alpha`/`beta` sleeping; one search returned
+  count 2 on `alpha`, `alpha` became active with `wake_count=1`; after 0.5s idle
+  (`sleep_after=0.2`) both sleeping with `sleep_count=1`; close returned
+  `closed=true`, process exit 0.
+- [phone] Live `example_ondevice_llm.py --no-llm` via `SearchAfk` + Rust shim:
+  count 3, shard `alpha`, providers `bing-rss ok/0`, `duckduckgo-lite ok/3`,
+  `wikipedia ok/0`, error None.
+- [phone] Native RAM guard verified with temporary config `Ram_limit_percent=1`:
+  `./target/release/neel-multishard --config … --status` printed
+  `ram limit reached: RAM usage 54.79% reached limit 1.00% — terminating
+  service`, exited **137**; log had `manager_start`, `shard_create` x2,
+  `ram_limit_reached`.
+- [phone] Server left running healthy (PID 30047, v0.2.2,
+  http://127.0.0.1:8080).
+- Remaining limits: the AFK supervisor/core policy/benchmark (`neel_afk.py`) is
+  still Python stdlib; this session ported MultiShard (sharding, idle sleep,
+  logs, named shards, RAM guard, CLI/stdio) to native Rust. Rust MultiShard
+  worker threads are in-process; `Insecure_tls=true` rejected; RAM guard tested
+  at threshold 1% (live reading ~55–62%), not by driving RAM to 95%.

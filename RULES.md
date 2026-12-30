@@ -34,7 +34,7 @@ deep_fetch: supported      # ?deep=N / --deep N fetches top N pages (max 10) int
 page_fetch: enabled        # /page?url=... returns readable text; reports final URL and truncated flag
 observability: enabled     # /health and /stats endpoints
 afk_service: optional      # neel_afk.py: idle -> pin best core(s) + try sleep weak cores; activity -> restore; JSON index + LLM context; honest degraded_reasons
-multishard: enabled        # MultiShard.py: Sharding count or unlimited; 10 searches + 10 MB budget per shard; idle shards sleep; optional MultiShard_log (missing/empty = no logs); named MultiN_name entries
+multishard: enabled        # native Rust (src/multishard.rs / neel-multishard): Sharding count or unlimited; 10 searches + 10 MB budget per shard; idle shards sleep; optional MultiShard_log (missing/empty = no logs); named MultiN_name entries; MultiShard.py is a thin shim
 ram_guard: terminate_at_95 # Ram_limit_percent default 95: restore CPU policy and exit 137; never claim it kept running
 ondevice_llm: supported    # local OpenAI-compatible endpoint via OPENAI_BASE_URL/OPENAI_MODEL or afk_config.json Llm; no paid key required
 cors: open                 # Access-Control-Allow-Origin: *
@@ -55,7 +55,8 @@ forbidden: >
 | CLI page fetch | `./target/release/neel-search page "https://..."` |
 | Python (`import NeelSearchEngine`) | `from neelsearch import NeelSearchEngine; NeelSearchEngine().search("query")` |
 | Python AFK/sharded (`SearchAfk`) | `from SearchEngine import SearchAfk; SearchAfk("afk_config.json").search("query")` |
-| Python shards (`import MultiShard`) | `import MultiShard; MultiShard.MultiShard.from_config("afk_config.json").search("query")` |
+| Python shards (`import MultiShard`) | `import MultiShard; MultiShard.MultiShard.from_config("afk_config.json").search("query")` (thin shim → `neel-multishard` Rust binary) |
+| Native MultiShard CLI | `./target/release/neel-multishard --config afk_config.json --status` |
 | Rust library | `use neel_search::NeelSearchEngine; NeelSearchEngine::new().ask("query")?` |
 | CLI deep search | `./target/release/neel-search search "query" --deep 3` |
 | HTTP search | `GET http://127.0.0.1:8080/api/search?q=...` (add `&deep=N` or `&limit=N`) |
@@ -112,8 +113,10 @@ python3 neel_afk.py --status          # one observational status JSON
 python3 neel_afk.py --llm-context     # context to inject into any LLM
 python3 neel_afk.py --benchmark       # cached low/high load benchmark
 python3 neel_afk.py --benchmark --benchmark-live   # real web-search load
+./target/release/neel-multishard --config afk_config.json --status
+./target/release/neel-multishard --config afk_config.json --query "query" --limit 10
 python3 MultiShard.py --config afk_config.json --status
-python3 MultiShard.py --config afk_config.json --query "query" --limit 10
+cargo test
 python3 -m unittest -v test_neel_afk test_multishard
 ```
 

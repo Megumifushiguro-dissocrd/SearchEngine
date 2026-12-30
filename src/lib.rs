@@ -16,6 +16,7 @@
 //! See RULES.md for how LLM agents should drive it via the CLI.
 
 pub mod ai;
+pub mod multishard;
 pub mod search;
 pub mod stats;
 pub mod util;

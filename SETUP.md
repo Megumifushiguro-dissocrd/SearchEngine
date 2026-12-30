@@ -13,6 +13,9 @@ cd /path/to/SearchEngine
 cargo build --release --locked
 ./target/release/neel-search
 # web UI + JSON API on http://127.0.0.1:8080
+
+./target/release/neel-multishard --config afk_config.json --status
+# native Rust MultiShard binary (built by the same cargo build)
 ```
 
 Check it:
@@ -141,9 +144,15 @@ echo "exit=$?"   # 137 when the RAM guard tripped
 
 ---
 
-## 4. Python imports: `SearchAfk` and `MultiShard`
+## 4. Python imports: `SearchAfk` and `MultiShard` (backed by native Rust)
 
-From the repository directory (or with the repository on `PYTHONPATH`):
+`MultiShard` itself is implemented in Rust (`src/multishard.rs` +
+`src/bin/neel-multishard.rs`, built as `target/release/neel-multishard`).
+`MultiShard.py` is a thin compatibility shim that runs that binary in
+`--stdio` JSON-lines mode, so there are no Python worker threads and shard
+sleep/wake state persists across calls. Build once with `cargo build --release`
+before importing. From the repository directory (or with the repository on
+`PYTHONPATH`):
 
 ```python
 from SearchEngine import SearchAfk
@@ -178,13 +187,15 @@ If you already have an `AfkConfig` object or dict, pass it to
 `MultiShard_sleep_after`, `Ram_limit_percent`, and `Llm` settings are shared
 with `neel_afk.py` and `MultiShard.py`, so the pieces stay matched.
 
-CLI for MultiShard:
+CLI for MultiShard (native Rust, lightweight; Python shim accepts the same flags):
 
 ```bash
-python3 MultiShard.py --config afk_config.json --status
-python3 MultiShard.py --config afk_config.json --query "python programming language" --limit 10
-python3 MultiShard.py --config afk_config.json \
+./target/release/neel-multishard --config afk_config.json --status
+./target/release/neel-multishard --config afk_config.json --query "python programming language" --limit 10
+./target/release/neel-multishard --config afk_config.json \
   --query "rust release" --query "python release" --merge --limit 5
+# or via the thin Python shim:
+python3 MultiShard.py --config afk_config.json --status
 ```
 
 ---
@@ -278,9 +289,10 @@ Checklist for matching URLs/ports:
 ## 6. Quick verification commands
 
 ```bash
+cargo test
 python3 -m unittest test_neel_afk test_multishard
 python3 neel_afk.py --config afk_config.json --status
-python3 MultiShard.py --config afk_config.json --status
+./target/release/neel-multishard --config afk_config.json --status
 
 # RAM guard test without waiting for real 95% memory (uses threshold 1%):
 python3 - <<'PY'
@@ -302,6 +314,9 @@ python3 neel_afk.py --config /tmp/neel_ram_test.json --status; echo "exit=$?"   
   restored policy and exited 137. Free memory or raise the limit carefully.
 - **`MultiShard_log` not created** — that is expected when it is missing or
   empty. Set it to a writable file/directory path to enable shard logs.
+- **`neel-multishard binary not found` / `FileNotFoundError`** — run
+  `cargo build --release`; both `neel-search` and `neel-multishard` are built.
+  Set `NEEL_MULTISHARD_BIN=/path/to/neel-multishard` to use a custom binary.
 - **LLM connection refused** — local LLM is not running or wrong port; verify
   `curl http://127.0.0.1:<port>/v1/models` (or `/v1/chat/completions`).
 - **Core offline `PermissionError` in `degraded_reasons`** — the container/device

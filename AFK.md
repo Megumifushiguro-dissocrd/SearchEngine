@@ -121,10 +121,16 @@ Activity detection polls `/stats` and subtracts its own `/stats` polls from the
 server's `requests` counter; `searches`, `cache_hits`, and counter resets also
 count as activity.
 
-## MultiShard (`MultiShard.py`)
+## MultiShard (native Rust: `src/multishard.rs` / `neel-multishard`)
 
-`MultiShard` is the sharded search runner built on the same config file. It
-runs real `GET /api/search` requests through named shards:
+`MultiShard` is the sharded search runner built on the same config file. It is
+implemented in Rust (`src/multishard.rs`, CLI `src/bin/neel-multishard.rs`) and
+built by `cargo build --release` as a lightweight stripped binary
+(`target/release/neel-multishard`, ~2.2 MB). `MultiShard.py` is a thin Python
+compatibility shim that runs the binary in `--stdio` JSON-lines mode, so the
+same `import MultiShard` / `SearchAfk` Python API stays available without
+Python worker threads. It runs real `GET /api/search` requests through named
+shards:
 
 - Default shard budget: **10 searches per wave and 10 MB of result data per
   shard** (`MultiShard_capacity`, `MultiShard_memory_mb`).
@@ -150,10 +156,17 @@ runs real `GET /api/search` requests through named shards:
   `Ram_limit_percent` (default 95%) it closes shards and raises/exits `137`.
 
 ```bash
+./target/release/neel-multishard --config afk_config.json --status
+./target/release/neel-multishard --config afk_config.json --query "python programming language" --limit 10
+./target/release/neel-multishard --config afk_config.json --query "rust release" --query "python release" --merge --limit 5
+# Python shim (same native binary):
 python3 MultiShard.py --config afk_config.json --status
-python3 MultiShard.py --config afk_config.json --query "python programming language" --limit 10
-python3 MultiShard.py --config afk_config.json --query "rust release" --query "python release" --merge --limit 5
 ```
+
+Rust CLI flags: `--config PATH`, `-q/--query TEXT` (repeat for batches),
+`--limit N`, `--deep N`, `--merge`, `--status`, `--sleep-after SEC`,
+`--timeout SEC`, `--stdio` (JSON-lines mode for wrappers), `--help`,
+`--version`.
 
 Python API (same config as `neel_afk.py`):
 
@@ -175,13 +188,16 @@ ms.close()
 
 `SearchAfk` extends `AfkController` (same `start`/`poll_once`/`snapshot`/`run`/
 `shutdown`) and adds `status()`, `search()`, `search_many()`, and
-`shard_status()`. `from neelsearch import NeelSearchEngine` remains unchanged.
+`shard_status()`; its sharded operations go through the
+`MultiShard` wrapper to the native Rust binary. `from neelsearch import
+NeelSearchEngine` remains unchanged. Build the binary first with
+`cargo build --release`; set `NEEL_MULTISHARD_BIN` to override its path.
 
 ## RAM safety cutoff
 
-Both `neel_afk.py` (controller, status, benchmark, daemon) and `MultiShard.py`
-check memory usage (`used_percent` from `/proc/meminfo`). When it reaches
-`Ram_limit_percent` (default 95):
+Both `neel_afk.py` (controller, status, benchmark, daemon) and the native Rust
+`neel-multishard` (`src/multishard.rs`) check memory usage (`used_percent` from
+`/proc/meminfo`). When it reaches `Ram_limit_percent` (default 95):
 
 1. a `ram_limit_reached` event records the measured percent and limit;
 2. CPU policy is restored on shutdown (same as SIGTERM/exit);
@@ -233,11 +249,13 @@ python3 neel_afk.py --llm-context
 python3 neel_afk.py --benchmark --benchmark-requests 6 --benchmark-concurrency 2
 python3 neel_afk.py --benchmark --benchmark-live --benchmark-requests 4 --benchmark-concurrency 2
 
-# Sharded searches via MultiShard and SearchAfk
+# Sharded searches via native MultiShard and SearchAfk
+./target/release/neel-multishard --config afk_config.json --status
+./target/release/neel-multishard --config afk_config.json --query "python programming language" --limit 10
 python3 MultiShard.py --config afk_config.json --status
-python3 MultiShard.py --config afk_config.json --query "python programming language" --limit 10
 
-# Unit tests (AFK + MultiShard/RAM guard)
+# Unit tests (Rust engine + MultiShard, then Python AFK/shim)
+cargo test
 python3 -m unittest -v test_neel_afk test_multishard
 ```
 
