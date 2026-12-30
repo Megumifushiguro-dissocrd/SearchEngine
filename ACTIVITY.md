@@ -723,3 +723,48 @@ FINAL CHECKUP.
   `NeelSearchEngine().page(...)` → title printed. The Android/Termux
   compatibility requirement is now proven on real hardware (sdist → native
   build → bundled binary → CLI + Python wrapper).
+
+## Session 12 — MultiShard: visible Discord-style divide + Afk_time idle sleep (2026-12-30, ~13:15–13:50)
+
+User spec: (1) a batch like 20 searches must divide across shards
+Discord-sharding style; (2) shards must really run searches — test query
+"Who is Neel Madanlal"; (3) `Afk_time` semantics: set to N → if no search
+requests arrive, the system goes to sleep. "And now make the changes."
+
+- [repo] Inspected first: `search_many` already divided batches Discord-style
+  (`wave_limit = shards × capacity`; round-robin `pool[idx % pool.len()]`;
+  20 queries with Sharding:2 → alpha 10 / beta 10 concurrent). Live-confirmed:
+  20 × "Who is Neel Madanlal" → search_count 20, shards_used [alpha, beta],
+  errors []. Two real gaps: the divide was invisible in output, and shard
+  idle sleep was driven only by `MultiShard_sleep_after`, not `Afk_time`.
+- [repo] Changes (src/multishard.rs):
+  - merged output now includes `shard_counts` — searches per shard (e.g.
+    {"alpha": 10, "beta": 10}): the divide, made visible.
+  - shard idle-sleep fallback chain: explicit `MultiShard_sleep_after` wins →
+    else `Afk_time` governs ("no search requests for N seconds → sleep") →
+    else 30 default. An invalid Afk_time falls back to the default instead of
+    failing config loading.
+- [repo] Tests: 2 new Rust tests (sleep_after_falls_back_to_afk_time;
+  merge_counts_searches_per_shard) + 2 new Python integration tests
+  (test_twenty_queries_divide_across_two_shards_discord_style;
+  test_afk_time_governs_shard_sleep_when_sleep_after_unset).
+  `cargo test` → 41 passed (+1 doc test), no warnings;
+  `python3 -m unittest test_neel_afk test_multishard` → 31 OK;
+  `cargo fmt --check` ✓; `cargo build --release --locked` ✓.
+- [phone] Live demos (engine :8080 v0.2.4, freshly rebuilt native binary):
+  - 20 × "Who is Neel Madanlal" → `shard_counts: {'alpha': 10, 'beta': 10}`,
+    shards_used [alpha, beta], errors [], 3 unique results after dedupe
+    (identical queries dedupe by URL — alpha found 2, beta 1), real
+    DuckDuckGo hits with shard attribution.
+  - Afk_time-driven sleep: temp config with only `Afk_time: 3` →
+    `sleep_after_seconds: 3.0`; search woke alpha; 4.5s idle → alpha
+    sleeping; next request woke it (wake_count 1/1, round-robin sent the
+    second query to beta). Matches the user spec exactly.
+- [repo] Docs: README, SETUP (table + divide explanation + sleep bullet,
+  incl. `shard_counts`), AFK (table + merge description + idle sleep),
+  RULES.md, TUTORIAL (table) — all document the Afk_time fallback chain.
+  Committed + pushed.
+- Notes: repo afk_config.json keeps both keys (Afk_time 30 +
+  MultiShard_sleep_after 30.0 — consistent; explicit key wins). The change
+  is not on PyPI yet (0.2.4 binaries predate it) — a 0.2.5 release awaits
+  the user's go-ahead.

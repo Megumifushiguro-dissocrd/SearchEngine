@@ -41,7 +41,7 @@ The main keys you asked for are top-level, exact names:
 | `Ram_limit_percent` | `95` (1..100) | If memory usage reaches this percent, the service restores CPU policy and exits with code `137` (`ram_limit_reached` event). |
 | `Sharding` | `2` | MultiShard count (positive integer), or `"unlimited"` / `"auto"` / `0` to create shards on demand. |
 | `MultiShard_log` | `""` (off) | Optional shard log file or directory. Missing/empty means no log is stored and searches still run normally. A directory writes `multishard.jsonl` inside it. |
-| `MultiShard_sleep_after` | `30.0` | Seconds without requests before an idle shard sleeps (worker shuts down); next search wakes it. |
+| `MultiShard_sleep_after` | `30.0` | Seconds without requests before an idle shard sleeps (worker shuts down); next search wakes it. If unset, `Afk_time` governs shard sleep, then 30. |
 | `MultiShard_capacity` | `10` | Searches handled per shard per wave. |
 | `MultiShard_memory_mb` | `10.0` | Per-shard result memory budget; oversized results return an honest error and log `memory_limit_exceeded` when logging is enabled. |
 | `Description` | `""` | Default description for shards without `MultiN_description`. |
@@ -137,12 +137,15 @@ shards:
 - **More than 10 searches / results:** `search_many([...])` distributes the
   batch across available shards; `Sharding: "unlimited"` grows the pool by
   `ceil(queries / MultiShard_capacity)` shards. `merge=True` merges and
-  dedupes result URLs across queries and records `shards_used`.
+  dedupes result URLs across queries and records `shards_used` plus per-shard
+  `shard_counts` (how many searches each shard handled).
 - **Scaling:** any positive `Sharding` count works; the second shard is added
   for overflow/parallel batches and further shards scale the same way.
 - **Idle sleep:** after `MultiShard_sleep_after` seconds without a request, a
   shard shuts its worker thread down and reports `state: "sleeping"`; the next
-  request wakes it (`wake_count`, `sleep_count` in status).
+  request wakes it (`wake_count`, `sleep_count` in status). When
+  `MultiShard_sleep_after` is unset, `Afk_time` is the idle-sleep knob (then
+  default 30).
 - **Named entries:** `Multi1_name`, `Multi1_description`, `Multi2_name`, … and
   `Description` appear as each shard's `name`/`description`.
 - **Optional logs:** `MultiShard_log` empty/absent → no log file/directory is

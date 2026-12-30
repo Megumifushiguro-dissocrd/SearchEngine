@@ -249,7 +249,7 @@ Key fields:
 | `Sharding` | `2` or `"unlimited"` | Number of shards, or grow shards on demand |
 | `MultiShard_capacity` | `10` | Searches per shard per wave |
 | `MultiShard_memory_mb` | `10` | Result budget per shard |
-| `MultiShard_sleep_after` | `30` | Idle seconds before a shard sleeps |
+| `MultiShard_sleep_after` | `30` | Idle seconds before a shard sleeps (unset → `Afk_time`, then 30) |
 | `MultiShard_log` | `""` | Optional shard log path; empty = no logs, still runs |
 | `Multi1_name` / `Multi1_description` | `"alpha"` / `"Primary shard"` | Named shard labels |
 | `Multi2_name` / `Multi2_description` | `"beta"` / `"Overflow shard"` | More named shards |

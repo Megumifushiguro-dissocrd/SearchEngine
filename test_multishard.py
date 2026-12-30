@@ -314,6 +314,51 @@ class MultiShardRuntimeTests(unittest.TestCase):
             finally:
                 mgr.close()
 
+    def test_twenty_queries_divide_across_two_shards_discord_style(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = make_manager(
+                tmp,
+                Sharding=2,
+                MultiShard_capacity=10,
+                Multi1_name="alpha",
+                Multi1_description="first shard",
+                Multi2_name="beta",
+                Multi2_description="second shard",
+                MultiShard_log="",
+            )
+            try:
+                queries = ["Who is Neel Madanlal"] * 20
+                out = mgr.search_many(queries, limit=5, merge=True)
+                self.assertEqual(out["search_count"], 20)
+                self.assertEqual(sorted(out["shards_used"]), ["alpha", "beta"])
+                # Discord-style divide: 20 searches split evenly, each shard
+                # handling its own slice (round-robin by query index).
+                self.assertEqual(out["shard_counts"], {"alpha": 10, "beta": 10})
+                self.assertEqual(out["errors"], [])
+            finally:
+                mgr.close()
+
+    def test_afk_time_governs_shard_sleep_when_sleep_after_unset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # No MultiShard_sleep_after -> Afk_time is the idle-sleep knob.
+            data = cfg_dict(Sharding=1, MultiShard_log="")
+            data.pop("MultiShard_sleep_after", None)
+            data["Afk_time"] = 12
+            mgr = ms.MultiShard(data, timeout=2.0)
+            try:
+                self.assertEqual(mgr.status()["sleep_after_seconds"], 12.0)
+            finally:
+                mgr.close()
+            # An explicit MultiShard_sleep_after still wins over Afk_time.
+            data2 = cfg_dict(
+                Sharding=1, MultiShard_log="", Afk_time=12, MultiShard_sleep_after=4.0
+            )
+            mgr2 = ms.MultiShard(data2, timeout=2.0)
+            try:
+                self.assertEqual(mgr2.status()["sleep_after_seconds"], 4.0)
+            finally:
+                mgr2.close()
+
     def test_shard_memory_budget_is_enforced_and_logged(self):
         with tempfile.TemporaryDirectory() as tmp:
             log_path = pathlib.Path(tmp) / "ms.jsonl"

@@ -195,7 +195,8 @@ path via `--config` / `NEEL_AFK_CONFIG`):
 - `MultiShard_log` — optional shard log file/directory; missing or empty means
   no log is stored while searches still run normally.
 - `MultiShard_sleep_after` — seconds without requests before an idle shard
-  shuts its worker down and enters `sleeping`; the next search wakes it.
+  shuts its worker down and enters `sleeping`; the next search wakes it. When
+  unset, shard sleep follows `Afk_time` (engine idle seconds), then 30.
 - `MultiN_name` / `MultiN_description` — named multi entries shown in shard
   status and LLM context; `Description` is the fallback description.
 

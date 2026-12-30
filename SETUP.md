@@ -107,7 +107,7 @@ Minimal config:
 | `Sharding` | `2` | Number of shards, or `"unlimited"` / `"auto"` / `0` to create shards on demand. |
 | `MultiShard_capacity` | `10` | Searches handled by one shard per wave. |
 | `MultiShard_memory_mb` | `10` | Result memory budget per shard (10 MB). A result over budget returns an honest error instead of overflowing. |
-| `MultiShard_sleep_after` | `30` | Seconds without requests before an idle shard shuts its worker down and enters `sleeping`; next request wakes it. |
+| `MultiShard_sleep_after` | `30` | Seconds without requests before an idle shard shuts its worker down and enters `sleeping`; next request wakes it. If unset, `Afk_time` governs shard sleep, then default 30. |
 | `MultiShard_log` | `""` (off) | Optional log target. Missing, `null`, or empty `""` = no shard log is stored, and the code still runs normally. A directory path writes `multishard.jsonl` inside it; a `.log`/`.jsonl` path writes that file. |
 | `Ram_limit_percent` | `95` | If memory usage reaches this percent, the service restores CPU policy and exits with code **137** (SIGKILL-style convention). |
 | `Description` | `""` | Default description for shards. |
@@ -117,10 +117,15 @@ How MultiShard works:
 
 - Each shard handles up to **10 searches per wave** and has a **10 MB** result
   budget by default.
-- More than 10 searches/result coverage is split across shards for parallelism;
-  `Sharding: "unlimited"` grows the pool by `ceil(queries / 10)` shards.
+- Searches divide Discord-sharding style: a batch of N queries is assigned
+  round-robin across the shard pool (`query index % shards`), each shard
+  handling its slice in parallel; merged output reports `shard_counts`
+  (searches per shard, e.g. 20 queries over 2 shards → 10/10) and
+  `shards_used`. `Sharding: "unlimited"` grows the pool by
+  `ceil(queries / capacity)` shards.
 - After `MultiShard_sleep_after` seconds without requests, shards sleep (worker
   threads shut down, state becomes `sleeping`). The next request wakes them.
+  When `MultiShard_sleep_after` is unset, `Afk_time` governs, then default 30.
 - `MultiShard_log` is optional. If you omit it or leave it empty, no log file or
   directory is created. If configured but unwritable, `log_error` records the
   reason and the service keeps running without file logging.

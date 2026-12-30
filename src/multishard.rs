@@ -17,7 +17,7 @@
 use crate::search::USER_AGENT;
 use crate::util::percent_encode;
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -91,20 +91,23 @@ impl MultiShardConfig {
         let sharding = parse_sharding(lookup(obj, &["Sharding", "Shards"]).unwrap_or(&json!(2)))?;
         let raw_log = get_string(obj, &["MultiShard_log", "Multi_shard_log"]).unwrap_or_default();
         let log_path = resolve_log_path(&raw_log, base_dir);
-        let sleep_after = parse_f64(
-            lookup(
-                obj,
-                &[
-                    "MultiShard_sleep_after",
-                    "MultiShard_sleep_seconds",
-                    "Multi_shard_sleep_after",
-                ],
-            )
-            .unwrap_or(&json!(30.0)),
-            "MultiShard_sleep_after",
-            0.1,
-            86_400.0,
-        )?;
+        // Shard idle sleep: an explicit MultiShard_sleep_after wins; otherwise
+        // the engine-level Afk_time governs shard sleep ("no search requests
+        // for N seconds -> sleep"); otherwise 30s. An invalid Afk_time falls
+        // back to the default instead of failing config loading.
+        let sleep_after = match lookup(
+            obj,
+            &[
+                "MultiShard_sleep_after",
+                "MultiShard_sleep_seconds",
+                "Multi_shard_sleep_after",
+            ],
+        ) {
+            Some(v) => parse_f64(v, "MultiShard_sleep_after", 0.1, 86_400.0)?,
+            None => lookup(obj, &["Afk_time", "Afk_seconds"])
+                .and_then(|v| parse_f64(v, "Afk_time", 0.1, 86_400.0).ok())
+                .unwrap_or(30.0),
+        };
         let capacity = parse_usize(
             lookup(obj, &["MultiShard_capacity", "Multi_shard_capacity"]).unwrap_or(&json!(10)),
             "MultiShard_capacity",
@@ -1353,10 +1356,12 @@ fn merge_results(results: &[Value], queries: &[String]) -> Value {
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut merged: Vec<Value> = Vec::new();
     let mut shards_used: BTreeSet<String> = BTreeSet::new();
+    let mut shard_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut errors: Vec<String> = Vec::new();
     for res in results {
         if let Some(shard) = res.get("shard").and_then(|v| v.as_str()) {
             shards_used.insert(shard.to_string());
+            *shard_counts.entry(shard.to_string()).or_insert(0) += 1;
         }
         if let Some(err) = res.get("error").and_then(|v| v.as_str()) {
             if !err.is_empty() {
@@ -1390,6 +1395,7 @@ fn merge_results(results: &[Value], queries: &[String]) -> Value {
         "results": merged,
         "search_count": results.len(),
         "shards_used": shards_used.into_iter().collect::<Vec<_>>(),
+        "shard_counts": shard_counts,
         "errors": errors,
         "providers": {},
     })
@@ -1487,6 +1493,49 @@ mod tests {
         ] {
             assert!(parse_sharding(&bad).is_err(), "should reject {bad}");
         }
+    }
+
+    #[test]
+    fn sleep_after_falls_back_to_afk_time() {
+        let mut no_sleep_key = base_config().as_object().unwrap().clone();
+        no_sleep_key.remove("MultiShard_sleep_after");
+        let tmp = Path::new("/tmp/x");
+        // explicit MultiShard_sleep_after wins over a different Afk_time
+        let mut v = no_sleep_key.clone();
+        v.insert("Afk_time".into(), json!(99));
+        v.insert("MultiShard_sleep_after".into(), json!(2.5));
+        let cfg = MultiShardConfig::from_value(&Value::Object(v), tmp).unwrap();
+        assert!((cfg.sleep_after - 2.5).abs() < 1e-9);
+        // no explicit key -> Afk_time governs shard sleep
+        let mut v = no_sleep_key.clone();
+        v.insert("Afk_time".into(), json!(7));
+        let cfg = MultiShardConfig::from_value(&Value::Object(v), tmp).unwrap();
+        assert!((cfg.sleep_after - 7.0).abs() < 1e-9);
+        // invalid Afk_time -> default 30s, never a config error
+        let mut v = no_sleep_key.clone();
+        v.insert("Afk_time".into(), json!(0));
+        let cfg = MultiShardConfig::from_value(&Value::Object(v), tmp).unwrap();
+        assert!((cfg.sleep_after - 30.0).abs() < 1e-9);
+        // neither key -> default 30s
+        let mut bare = no_sleep_key;
+        bare.remove("Afk_time");
+        let cfg = MultiShardConfig::from_value(&Value::Object(bare), tmp).unwrap();
+        assert!((cfg.sleep_after - 30.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn merge_counts_searches_per_shard() {
+        let results = vec![
+            json!({"shard": "alpha", "results": [{"url": "https://a.example/1"}]}),
+            json!({"shard": "beta", "results": [{"url": "https://b.example/2"}]}),
+            json!({"shard": "alpha", "query": "q3", "error": "boom"}),
+        ];
+        let merged = merge_results(&results, &["q1".to_string(), "q3".to_string()]);
+        assert_eq!(merged["search_count"], json!(3));
+        assert_eq!(merged["shard_counts"]["alpha"], json!(2));
+        assert_eq!(merged["shard_counts"]["beta"], json!(1));
+        assert_eq!(merged["count"], json!(2));
+        assert_eq!(merged["errors"], json!(["q3: boom"]));
     }
 
     #[test]

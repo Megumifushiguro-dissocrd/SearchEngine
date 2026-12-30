@@ -101,7 +101,8 @@ Rules for agents using or reporting on it:
 7. **Shard honesty:** `Sharding` is a positive integer or `unlimited`/`auto`/0;
    each shard handles `MultiShard_capacity` (default 10) searches and
    `MultiShard_memory_mb` (default 10 MB) per wave. Idle shards sleep after
-   `MultiShard_sleep_after` seconds and wake on the next request. `MultiShard_log`
+   `MultiShard_sleep_after` seconds (unset → `Afk_time`, then 30) and wake on
+   the next request. `MultiShard_log`
    is optional: missing/empty stores no shard log, and code still runs. Quote
    `shard` / `shards_used` / `errors` from actual responses and never claim a
    shard logged something when `MultiShard_log` was unset.
