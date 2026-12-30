@@ -588,3 +588,14 @@ dist/* with twine and verify `pip install NeelSearchEngine`.
   (pyproject.toml, Cargo.toml, Cargo.lock via `cargo update --workspace`),
   committed, tagged `v0.2.3`, pushed — GitHub Actions runs the publish
   workflow via trusted publishing (no token involved).
+- [repo] (~11:35) v0.2.3 released entirely via GitHub Actions trusted
+  publishing (run 52736013146: Test ✓, Build linux-x86_64 ✓, Build
+  linux-aarch64 ✓, Publish ✓ with PEP 740 attestations — no token involved).
+  PyPI now serves neelsearchengine-0.2.3 aarch64+x86_64 wheels + sdist; the
+  simple index shows provenance/attestation links. Verified from a fresh
+  venv: `pip install --no-cache-dir --upgrade NeelSearchEngine` → 0.2.3,
+  `neel-search`/`neel-multishard` → 0.2.3, live search OK (all providers).
+  Note: an immediately-following plain `pip install` first resolved 0.2.2
+  from pip's HTTP cache of the simple index (normal PyPI propagation lag);
+  `--upgrade` or `--no-cache-dir` picks 0.2.3 — not a packaging issue.
+  Committed log + pushed; test venvs removed.
