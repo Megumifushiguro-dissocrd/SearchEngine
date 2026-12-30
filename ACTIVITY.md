@@ -578,3 +578,13 @@ dist/* with twine and verify `pip install NeelSearchEngine`.
   with the invisible-character warning. Committed + pushed. User to re-enter
   the four values manually (Owner `Megumifushiguro-dissocrd`, repo
   `SearchEngine`, workflow `publish.yml`, Environment `release`).
+- [repo] (~11:20) GitHub Actions dry run passed end-to-end
+  (run 52733751892: Test ✓, Build linux-x86_64 ✓ wheel+sdist,
+  Build linux-aarch64 ✓ wheel, Publish skipped as designed; only cosmetic
+  Node.js 20 deprecation annotations). User configured the PyPI trusted
+  publisher (Owner Megumifushiguro-dissocrd / SearchEngine / publish.yml /
+  Environment: Any — accepts the workflow's `release` environment).
+- [repo] Cut the first CI-driven release: version bumped to 0.2.3
+  (pyproject.toml, Cargo.toml, Cargo.lock via `cargo update --workspace`),
+  committed, tagged `v0.2.3`, pushed — GitHub Actions runs the publish
+  workflow via trusted publishing (no token involved).
