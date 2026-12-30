@@ -1,13 +1,16 @@
-//! AI Search library interface.
+//! NeelSearchEngine — library interface.
 //!
-//! Rust users and AI agents can build against this crate:
+//! Rust users and AI agents build against this crate:
 //!
 //! ```no_run
-//! use ai_search::SearchBot;
-//! let resp = SearchBot::new().ask("who won the match?").unwrap();
+//! use neel_search::NeelSearchEngine;
+//!
+//! let engine = NeelSearchEngine::new();
+//! let resp = engine.ask("who is Neel?").unwrap();
 //! for r in resp.results {
 //!     println!("{} — {}", r.title, r.url);
 //! }
+//! let page = engine.page("https://example.com").unwrap();
 //! ```
 //!
 //! See RULES.md for how LLM agents should drive it via the CLI.
@@ -16,11 +19,14 @@ pub mod ai;
 pub mod search;
 pub mod util;
 
-pub use search::SearchResult;
+pub use search::{PageContent, SearchResult};
 
-/// High-level search bot: scrapes live web results and, when an AI key is
-/// configured (GEMINI_API_KEY / OPENAI_API_KEY), generates a cited answer.
-pub struct SearchBot {
+/// Unlimited scraper-powered search engine.
+///
+/// Queries DuckDuckGo Lite and Bing in parallel, merges the results,
+/// and (when an AI key is configured) generates a cited answer.
+pub struct NeelSearchEngine {
+    /// 0 = unlimited (default — no limit for fetching). >0 caps results.
     limit: usize,
 }
 
@@ -38,33 +44,35 @@ pub struct Answer {
     pub provider: String,
 }
 
-impl Default for SearchBot {
+impl Default for NeelSearchEngine {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl SearchBot {
+impl NeelSearchEngine {
+    /// `max_scraper` from RULES.md is *unlimited* by default.
+    /// Set MAX_RESULTS env var (or use [`with_limit`](Self::with_limit))
+    /// only if you explicitly want a cap.
     pub fn new() -> Self {
-        // max_scraper from RULES.md — override with MAX_RESULTS env var.
         let limit = std::env::var("MAX_RESULTS")
             .ok()
             .and_then(|v| v.trim().parse().ok())
-            .filter(|n| *n > 0)
-            .unwrap_or(10);
+            .unwrap_or(0);
         Self { limit }
     }
 
-    /// Cap how many scraped results are returned per query.
     pub fn with_limit(mut self, n: usize) -> Self {
         self.limit = n;
         self
     }
 
-    /// Scrape results only (no AI call).
+    /// Scrape results only (no AI call). Unlimited by default.
     pub fn search(&self, query: &str) -> Result<Vec<SearchResult>, String> {
         let mut results = search::web_search(query)?;
-        results.truncate(self.limit);
+        if self.limit > 0 {
+            results.truncate(self.limit);
+        }
         Ok(results)
     }
 
@@ -80,5 +88,10 @@ impl SearchBot {
             results,
             answer,
         })
+    }
+
+    /// Fetch the full readable text of any page — no length limit.
+    pub fn page(&self, url: &str) -> Result<PageContent, String> {
+        search::fetch_page(&search::agent(), url)
     }
 }

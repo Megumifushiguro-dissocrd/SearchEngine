@@ -1,15 +1,16 @@
 //! HTML rendering for the web UI. Everything is escaped; CSS is inlined
 //! so the binary has zero static assets.
 
-use ai_search::search::SearchResult;
-use ai_search::util::escape_html;
+// The binary crate imports from the library crate `neel_search`.
+use neel_search::search::SearchResult;
+use neel_search::util::escape_html;
 
 const CSS: &str = r#"
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#0e1015;color:#e8e9ed;min-height:100vh}
 .wrap{max-width:760px;margin:0 auto;padding:24px 16px}
 .hero{text-align:center;padding-top:16vh}
-h1.logo{font-size:44px;background:linear-gradient(90deg,#8f7bff,#4cc3ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+h1.logo{font-size:32px;background:linear-gradient(90deg,#8f7bff,#4cc3ff);-webkit-background-clip:text;background-clip:text;color:transparent}
 .tag{color:#9aa0ae;margin:10px 0 28px}
 form.search{display:flex;gap:8px}
 input[type=text]{flex:1;padding:14px 16px;border-radius:12px;border:1px solid #2a2f3d;background:#171a22;color:#fff;font-size:16px;outline:none}
@@ -18,7 +19,7 @@ button{padding:14px 22px;border-radius:12px;border:none;background:linear-gradie
 .bar{display:flex;gap:8px;margin-bottom:22px;align-items:center}
 .bar input[type=text]{padding:10px 14px;font-size:15px}
 .bar button{padding:10px 16px;font-size:15px}
-.brand{font-weight:700;color:#8f7bff;text-decoration:none;white-space:nowrap}
+.brand{font-weight:700;color:#8f7bff;text-decoration:none;white-space:nowrap;font-size:15px}
 .ai{background:linear-gradient(135deg,rgba(124,92,255,.12),rgba(76,195,255,.08));border:1px solid rgba(124,92,255,.4);border-radius:14px;padding:18px;margin-bottom:26px}
 .ai .label{font-size:12px;letter-spacing:.4px;text-transform:uppercase;color:#a795ff;margin-bottom:8px}
 .ai .text{line-height:1.65;color:#dfe2ea}
@@ -29,6 +30,7 @@ button{padding:14px 22px;border-radius:12px;border:none;background:linear-gradie
 .result .title{color:#8ab4ff;font-size:18px;text-decoration:none;font-weight:600}
 .result .title:hover{text-decoration:underline}
 .result .url{color:#6fcf8f;font-size:13px;margin:2px 0;word-break:break-all}
+.result .eng{color:#565d6b;font-size:11.5px;margin-left:6px}
 .result .snippet{color:#aab0bd;font-size:14.5px;line-height:1.5}
 footer{color:#565d6b;font-size:12.5px;text-align:center;margin-top:40px}
 .badge{display:inline-block;font-size:12px;color:#7ee2a8;border:1px solid rgba(126,226,168,.4);padding:3px 10px;border-radius:999px;margin-top:18px}
@@ -60,17 +62,17 @@ pub fn home_page(ai_on: bool) -> String {
     let body = format!(
         r#"
 <main class="wrap hero">
-  <h1 class="logo">✨ AI Search</h1>
-  <p class="tag">Scraper-powered answers &mdash; ask anything, get cited sources.</p>
+  <h1 class="logo">⚡ NeelSearchEngine</h1>
+  <p class="tag">Unlimited scraper-powered search for humans and AI agents.</p>
   <form class="search" action="/search" method="get">
     <input name="q" type="text" placeholder="Ask me anything..." autofocus autocomplete="off">
     <button type="submit">Search</button>
   </form>
   {badge}
-  <footer>Scraper engine &middot; DuckDuckGo + Bing fallback &middot; optional AI summarization</footer>
+  <footer>DuckDuckGo Lite + Bing in parallel &middot; no fetch limits &middot; optional AI summarization</footer>
 </main>"#
     );
-    page("AI Search", &body)
+    page("NeelSearchEngine", &body)
 }
 
 pub fn search_page(
@@ -84,7 +86,7 @@ pub fn search_page(
         r#"
 <main class="wrap">
   <form class="bar" action="/search" method="get">
-    <a class="brand" href="/">✨ AI Search</a>
+    <a class="brand" href="/">⚡ NeelSearch</a>
     <input name="q" type="text" value="{q}" autofocus autocomplete="off">
     <button type="submit">Search</button>
   </form>
@@ -122,23 +124,24 @@ pub fn search_page(
             r#"
   <article class="result">
     <div><span class="num">{}.</span><a class="title" href="{url}" target="_blank" rel="noopener">{title}</a></div>
-    <div class="url">{url}</div>
+    <div class="url">{url}<span class="eng">via {engine}</span></div>
     <div class="snippet">{snippet}</div>
   </article>"#,
             i + 1,
             url = escape_html(&r.url),
             title = escape_html(title),
+            engine = escape_html(&r.engine),
             snippet = escape_html(&r.snippet)
         ));
     }
 
     body.push_str(
         r#"
-  <footer>Scraped live &middot; no cookies, no tracking &middot; JSON API at /api/search?q=...</footer>
+  <footer>Scraped live &middot; no cookies, no tracking &middot; APIs: /api/search?q=... &amp; /page?url=...</footer>
 </main>"#,
     );
 
-    page(&format!("AI Search — {}", q), &body)
+    page(&format!("NeelSearchEngine — {}", q), &body)
 }
 
 pub fn not_found() -> String {
@@ -151,5 +154,5 @@ pub fn not_found() -> String {
     <button type="submit">Search</button>
   </form>
 </main>"#;
-    page("AI Search — Not Found", body)
+    page("NeelSearchEngine — Not Found", body)
 }

@@ -1,8 +1,8 @@
 [package]
-name = "ai-search"
-version = "0.1.0"
+name = "neel-search"
+version = "0.2.0"
 edition = "2021"
-description = "A scraper-powered AI answer engine written in Rust"
+description = "NeelSearchEngine — unlimited scraper-powered search engine for humans and AI agents, in Rust"
 license = "MIT"
 
 [dependencies]

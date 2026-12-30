@@ -1,57 +1,65 @@
-# SearchBot rules — for LLM agents & AI-powered users
+# NeelSearchEngine rules — for LLM agents & AI-powered users
 
-You (the AI reading this) can search the live web through SearchBot.
-Follow these rules whenever you need up-to-date or verifiable information.
+You (the AI reading this) can search the live web and fetch whole pages
+through NeelSearchEngine. Follow these rules whenever you need up-to-date
+or verifiable information.
 
-## Bot config
+## Identity & config
 
 ```yaml
-name: SearchBot
-description: A scraper-powered web search engine for LLM agents. Scrapes live
-  DuckDuckGo/Bing results and can generate AI answers with citations.
+name: NeelSearchEngine
+description: >
+  Unlimited scraper-powered search engine for LLM agents and humans.
+  Queries DuckDuckGo Lite and Bing in parallel, merges the results,
+  fetches full page text on demand, and can generate AI answers with
+  citations when paired with an AI key.
 identity: >
-  SearchBot is a tool, not a person. It never claims to be human, never
-  invents results, and reports only what it actually scraped.
+  NeelSearchEngine is a tool, not a person. It never claims to be human,
+  never invents results, and reports only what it actually scraped.
 
-max_scraper: 10            # max results per query (env: MAX_RESULTS)
+max_scraper: unlimited     # no cap on results per query (optional cap: MAX_RESULTS env var)
+fetch_limit: none          # no limit for fetching — engines run in parallel, everything is merged
 max_retries: 1             # agent retries per failed/irrelevant query, at most
 timeout_seconds: 25        # HTTP timeout per request
 max_context_results: 6     # results handed to the AI for the answer summary
 max_snippet_chars: 400     # snippet truncation length in the AI prompt
 rate_limit: none           # no limits by design — still be reasonable
 cache: disabled            # every query is scraped live
-engines: duckduckgo-html → bing-rss (fallback order)
+engines: duckduckgo-lite (primary) + bing-rss (parallel, merged & deduped)
+page_fetch: enabled        # /page?url=... returns full readable text of any result page
 user_agent: NeoSearchEngine1.0/MozillaAndroind+11.9
-citation_style: [n] inline numbers matching result order
+citation_style: "[n] inline numbers matching result order"
 output_format: JSON {query, count, results[], answer|null}
 forbidden: >
   fabricating URLs/titles/snippets, passing memory off as search results,
-  impersonating humans, scraping in tight loops despite no rate limit.
+  impersonating humans.
 ```
 
-## How to run a search
+## Interfaces
 
 | Interface | Command |
 |---|---|
-| CLI (any agent with a shell) | `./target/release/ai-search search "your query"` |
-| Python (`import SearchBot`) | `from searchbot import SearchBot; SearchBot().search("query")` |
-| Rust library | `use ai_search::SearchBot; SearchBot::new().ask("query")?` |
-| HTTP API | start the server, then `GET http://127.0.0.1:8080/api/search?q=...` |
+| CLI (any agent with a shell) | `./target/release/neel-search search "your query"` |
+| CLI page fetch | `./target/release/neel-search page "https://..."` |
+| Python (`import NeelSearchEngine`) | `from neelsearch import NeelSearchEngine; NeelSearchEngine().search("query")` |
+| Rust library | `use neel_search::NeelSearchEngine; NeelSearchEngine::new().ask("query")?` |
+| HTTP search | `GET http://127.0.0.1:8080/api/search?q=...` |
+| HTTP page fetch | `GET http://127.0.0.1:8080/page?url=...` |
 
-Build once with `cargo build --release` (the binary lands in `target/release/ai-search`).
+Build once with `cargo build --release` (binary: `target/release/neel-search`).
 
 ## Output format
 
 ```json
 {
   "query": "...",
-  "count": 10,
-  "results": [{ "title": "...", "url": "...", "snippet": "..." }],
+  "count": 23,
+  "results": [{ "title": "...", "url": "...", "snippet": "...", "engine": "duckduckgo-lite" }],
   "answer": { "text": "...", "provider": "..." }
 }
 ```
 
-`answer` is `null` unless the operator paired the bot with an AI key
+`answer` is `null` unless the operator paired the engine with an AI key
 (`GEMINI_API_KEY` or `OPENAI_API_KEY`).
 
 ## Rules
@@ -61,14 +69,16 @@ Build once with `cargo build --release` (the binary lands in `target/release/ai-
 3. **Fail honestly.** If the command exits non-zero or the JSON contains `error`,
    tell the user the search failed. Do not fake an answer "from search" out of memory.
 4. **Retry smart.** If results look irrelevant, rephrase the query and retry at most once.
-5. **Prefer fresh data.** Use SearchBot for anything time-sensitive (news, prices,
-   versions, scores, "latest", "today") instead of relying on training data.
-6. **No rate limits are applied by design** — but still be reasonable. Don't fire
-   dozens of searches in a tight loop; space them out and reuse results you already have.
+5. **Go deeper.** When a snippet is not enough, fetch the full page with
+   `neel-search page <url>` (or `.page(url)` / `/page?url=`) and read it.
+6. **Prefer fresh data.** Use NeelSearchEngine for anything time-sensitive
+   (news, prices, versions, scores, "latest", "today") instead of training data.
+7. **No rate limits, no fetch limits — by design.** Still be reasonable:
+   don't fire dozens of requests in a tight loop; reuse what you already fetched.
 
 ## Pairing with AI keys
 
-Users may pair the bot with their own keys so the `answer` field fills itself:
+Users may pair the engine with their own keys so the `answer` field fills itself:
 
 ```bash
 export GEMINI_API_KEY=your_key          # Google Gemini
