@@ -351,6 +351,44 @@ class MultiShardRuntimeTests(unittest.TestCase):
         self.assertEqual(ms_mod.shard_counts_of({"shard": "alpha"}), {"alpha": 1})
         self.assertEqual(ms_mod.shard_counts_of(None), {})
 
+    def test_search_many_and_plan_coerce_single_string(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = make_manager(tmp, Sharding=1, MultiShard_log="")
+            try:
+                out = mgr.search_many("single query string", limit=2, merge=True)
+                self.assertEqual(out["search_count"], 1)
+                self.assertEqual(out["queries"], ["single query string"])
+                p = mgr.plan("just one")
+                self.assertEqual(p["queries_run"], 1)
+                self.assertEqual(p["waves"][0]["assignments"][0]["query"], "just one")
+            finally:
+                mgr.close()
+
+    def test_request_raises_on_op_level_error(self):
+        # A stale native binary answering {"error": "unknown op: plan"} must
+        # raise, not silently return the error dict (downstream KeyError trap).
+        import io
+        import threading
+
+        import MultiShard as ms_mod
+
+        class FakeProc:
+            def __init__(self, line):
+                self.stdin = io.StringIO()
+                self.stdout = io.StringIO(line + "\n")
+                self.stderr = io.StringIO("")
+
+            def poll(self):
+                return None
+
+        mgr = ms_mod.MultiShard.__new__(ms_mod.MultiShard)
+        mgr._lock = threading.Lock()
+        mgr._closed_status = None
+        mgr._proc = FakeProc('{"error": "unknown op: plan"}')
+        with self.assertRaises(RuntimeError) as ctx:
+            mgr._request({"op": "plan", "queries": ["q"]})
+        self.assertIn("unknown op", str(ctx.exception))
+
     def test_twenty_queries_divide_across_two_shards_discord_style(self):
         with tempfile.TemporaryDirectory() as tmp:
             mgr = make_manager(

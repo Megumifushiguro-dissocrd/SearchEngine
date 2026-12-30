@@ -95,6 +95,8 @@ class NeelSearchEngine:
         "neel-turbo/v1" report dict; raises RuntimeError with the honest
         CLI stderr on failure (never fabricated data).
         """
+        if isinstance(queries, str):
+            queries = [queries]  # a single string is one query, not letters
         qs = [str(q) for q in queries]
         if not qs:
             raise ValueError("turbo needs at least one query")
@@ -166,8 +168,12 @@ if __name__ == "__main__":
 
     mode = sys.argv[1] if len(sys.argv) > 1 else "search"
     arg = " ".join(sys.argv[2:])
-    if mode not in ("search", "page") or not arg:
-        print('usage: python3 neelsearch.py [search|page] "..."', file=sys.stderr)
-        sys.exit(2)
-    engine = NeelSearchEngine()
-    print(json.dumps(engine.search(arg) if mode == "search" else engine.page(arg), indent=2))
+    if mode in ("search", "page"):
+        if not arg:
+            print('usage: python3 neelsearch.py [search|page] "..."', file=sys.stderr)
+            sys.exit(2)
+        engine = NeelSearchEngine()
+        print(json.dumps(engine.search(arg) if mode == "search" else engine.page(arg), indent=2))
+    else:
+        # turbo/research/... — delegate every other mode to the native CLI.
+        raise SystemExit(cli(sys.argv[1:]))

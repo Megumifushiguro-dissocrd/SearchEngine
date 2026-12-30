@@ -96,8 +96,8 @@ python3 -m pip install --force-reinstall dist/*.whl
 The installed wheel contains both native binaries, so Rust/Cargo is only
 needed when installing from source or building a wheel. The local phone wheel
 is `manylinux_2_34_aarch64`; build on other platforms for other architectures.
-See [PUBLISHING.md](PUBLISHING.md) for uploading to PyPI (v0.2.2 is published:
-<https://pypi.org/project/NeelSearchEngine/>).
+See [PUBLISHING.md](PUBLISHING.md) for uploading to PyPI (published since
+0.2.2: <https://pypi.org/project/NeelSearchEngine/>).
 
 ### First time (clone)
 
@@ -156,7 +156,7 @@ Check it is alive:
 
 ```bash
 curl -s http://127.0.0.1:8080/health
-# {"ai_enabled":false,"status":"ok","version":"0.2.2"}
+# {"ai_enabled":false,"status":"ok","version":"<current>"}
 
 curl -s "http://127.0.0.1:8080/api/search?q=python+programming+language&limit=3"
 ```
@@ -512,7 +512,7 @@ examples/native_multishard.sh --status
 | `neel-multishard binary not found` | Run `cargo build --release`; or set `NEEL_MULTISHARD_BIN=/path/to/neel-multishard` |
 | `neel-search binary not found` | Run `cargo build --release` |
 | Port 8080 busy | Start server with `PORT=8090 ./target/release/neel-search` and set `Url` to `http://127.0.0.1:8090` |
-| Search error `all engines failed` (old binary) | Rebuild with `cargo build --release`; current v0.2.2 reports per-provider errors |
+| Search error `all engines failed` (old binary) | Rebuild with `cargo build --release`; current versions report per-provider errors instead |
 | Provider shows `error` / `empty` | Upstream rate-limit/anti-bot/transient failure; wait/retry later or rephrase query. Results are never invented |
 | `config error: Sharding ...` | Use a positive integer or `"unlimited"`/`"auto"`/`0` |
 | `ConfigError: Afk_time must be ...` | Use integer seconds only, e.g. `30` (not `"30m"`) |

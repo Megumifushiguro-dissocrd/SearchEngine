@@ -15,6 +15,11 @@ include MultiShard.py
 include SearchEngine.py
 include neel_afk.py
 include neel_search_bin/__init__.py
+include test_neel_afk.py
+include test_multishard.py
+include test_turbo.py
+include test_kittenbridge.py
+include test_research.py
 recursive-include src *.rs
 recursive-include examples *
 recursive-include scripts *.sh

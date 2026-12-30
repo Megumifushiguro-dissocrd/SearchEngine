@@ -301,7 +301,17 @@ def make_server(port: int = 8090, bridge: KittenBridge | None = None):
 
 
 def serve(port: int = 8090, bridge: KittenBridge | None = None) -> None:
-    httpd = make_server(port, bridge)
+    try:
+        httpd = make_server(port, bridge)
+    except OSError as exc:
+        print(
+            f"could not bind 127.0.0.1:{port}: {exc}\n"
+            "Is another KittenBridge already running? Stop it, or pick a "
+            "free port:\n"
+            "    python3 KittenBridge.py --serve --port <free-port>",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
     host, p = httpd.server_address[0], httpd.server_address[1]
     print(f"KittenBridge serving on http://{host}:{p} "
           f"(POST /bridge, GET /health)", flush=True)

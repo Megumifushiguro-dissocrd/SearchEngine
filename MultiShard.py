@@ -256,6 +256,17 @@ class MultiShard:
             used = float(resp.get("used_percent") or 0.0)
             self._cleanup_process()
             raise _core.RamLimitExceeded(msg, used)
+        # Op-level errors (e.g. a stale native binary answering
+        # "unknown op: plan") must raise — silently returning them as
+        # results caused confusing KeyErrors downstream. search/search_many
+        # keep their per-query honest "error" fields by design.
+        op = payload.get("op", "")
+        if (
+            op in ("status", "plan", "sleep_idle", "check_ram", "close")
+            and isinstance(resp, dict)
+            and resp.get("error")
+        ):
+            raise RuntimeError(f"{op} failed: {resp['error']}")
         return resp
 
     def _stderr_message(self) -> str:
@@ -287,6 +298,8 @@ class MultiShard:
         deep: int = 0,
         merge: bool = False,
     ) -> Any:
+        if isinstance(queries, str):
+            queries = [queries]  # a single string is one query, not letters
         return self._request(
             {
                 "op": "search_many",
@@ -306,6 +319,8 @@ class MultiShard:
         computed by the native binary (single source of truth; mirrors the
         search_many dispatch).
         """
+        if isinstance(queries, str):
+            queries = [queries]  # a single string is one query, not letters
         return self._request({"op": "plan", "queries": [str(q) for q in queries]})
 
     def sleep_idle_shards(self) -> list[str]:

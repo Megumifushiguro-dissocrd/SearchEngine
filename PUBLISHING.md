@@ -12,15 +12,15 @@ The repository is now a real Python package:
 - Installing from source (`.`, git checkout, or sdist) runs
   `cargo build --release --locked` during the build; that path needs Rust.
 
-> **Status (2026-12-30): PUBLISHED.** v0.2.2 is live:
+> **Status: PUBLISHED** — first release 0.2.2 (2026-12-30); every release
+> since is CI-published via GitHub trusted publishing. Live at
 > <https://pypi.org/project/NeelSearchEngine/> — `pip install NeelSearchEngine`
-> verified from a fresh venv (console commands, imports and bundled binaries
+> verified from fresh venvs (console commands, imports and bundled binaries
 > all work). Uploaded artifacts use the PyPI-required PEP 503 normalized
-> filenames `neelsearchengine-0.2.2-py3-none-manylinux_2_34_aarch64.whl` and
-> `neelsearchengine-0.2.2.tar.gz`. The project/display name stays
-> `NeelSearchEngine`; pip matches names normalized (PEP 503), so
-> `pip install NeelSearchEngine` and `pip install neelsearchengine` install the
-> same package.
+> filenames `neelsearchengine-<version>-*.whl` / `neelsearchengine-<version>.tar.gz`.
+> The project/display name stays `NeelSearchEngine`; pip matches names
+> normalized (PEP 503), so `pip install NeelSearchEngine` and
+> `pip install neelsearchengine` install the same package.
 
 ## 1. Install locally right now
 

@@ -44,6 +44,17 @@ class TurboWrapperTests(unittest.TestCase):
                 eng.turbo(["   "])
         self.assertIn("no non-empty queries", str(ctx.exception))
 
+    def test_turbo_coerces_single_string_to_one_query(self):
+        eng = neelsearch.NeelSearchEngine(binary="/fake/neel-search")
+        with mock.patch.object(neelsearch.subprocess, "run") as run:
+            run.return_value = mock.Mock(
+                returncode=0, stdout=json.dumps({"queries_run": 1}), stderr=""
+            )
+            out = eng.turbo("one single query")
+        args = run.call_args[0][0]
+        self.assertEqual(args[-1], "one single query")  # NOT one arg per letter
+        self.assertEqual(out["queries_run"], 1)
+
     def test_turbo_rejects_empty_list_without_calling_binary(self):
         eng = neelsearch.NeelSearchEngine(binary="/fake/neel-search")
         with mock.patch.object(neelsearch.subprocess, "run") as run:
