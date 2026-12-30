@@ -569,3 +569,12 @@ dist/* with twine and verify `pip install NeelSearchEngine`.
   publisher): Owner `Megumifushiguro-dissocrd`, repository `SearchEngine`,
   workflow `publish.yml`, Environment empty. After that: Actions dry-run to
   validate the pipeline, then first CI release (version bump → tag `v*`).
+- [repo] (~11:00) User hit PyPI form errors on the publisher setup.
+  Diagnosis: values copied from rendered chat carried invisible Unicode
+  characters (U+2069 POP DIRECTIONAL ISOLATE), so PyPI rejected even
+  `publish.yml` ("must end with .yml"). User also entered Environment
+  `release` — adopted as best practice: publish job now declares
+  `environment: name: release`; PUBLISHING.md table/troubleshooting updated
+  with the invisible-character warning. Committed + pushed. User to re-enter
+  the four values manually (Owner `Megumifushiguro-dissocrd`, repo
+  `SearchEngine`, workflow `publish.yml`, Environment `release`).

@@ -131,12 +131,17 @@ attestations are generated automatically.
 *Add a new publisher*, or
 <https://pypi.org/manage/project/NeelSearchEngine/settings/publishing/>):
 
-| PyPI field  | Value                                     |
-|-------------|-------------------------------------------|
-| Owner       | `Megumifushiguro-dissocrd`                |
-| Repository  | `SearchEngine`                            |
-| Workflow    | `publish.yml`                             |
-| Environment | *(leave empty — the workflow uses none)*  |
+| PyPI field  | Value                                                |
+|-------------|------------------------------------------------------|
+| Owner       | `Megumifushiguro-dissocrd`                           |
+| Repository  | `SearchEngine`                                       |
+| Workflow    | `publish.yml`                                        |
+| Environment | `release` (the workflow's publish job uses it)       |
+
+Type these values manually or paste from a plain-text source — copying
+rendered chat/docs text can append invisible Unicode characters (U+2069),
+which makes PyPI reject perfectly good values ("Invalid repository name",
+"Workflow name must end with .yml").
 
 **Releasing a new version:**
 
@@ -178,5 +183,5 @@ the target platform compatibility.
 | Upload `400 ... should contain the normalized project name 'neelsearchengine'` | Artifacts are named `NeelSearchEngine-*` (old setuptools). Rebuild via `scripts/build_package.sh` — current setuptools emits `neelsearchengine-*` filenames |
 | Upload `400 ... WHEEL not found at neelsearchengine-<version>.dist-info/WHEEL` | The wheel's internal `.dist-info` dir is not normalized (old setuptools). Renaming just the outer `.whl` file is **not** enough — rebuild with the modern toolchain |
 | `twine: command not found` / PEP 668 `externally-managed-environment` | System pip refuses installs; use a venv (`/tmp/opencode/twinevenv`) as shown in section 3 |
-| CI publish fails: `unknown publisher` / OIDC error | PyPI publisher config mismatch — must be Owner `Megumifushiguro-dissocrd`, repo `SearchEngine`, workflow `publish.yml`, Environment empty (see section 4) |
+| CI publish fails: `unknown publisher` / OIDC error | PyPI publisher config mismatch — must be Owner `Megumifushiguro-dissocrd`, repo `SearchEngine`, workflow `publish.yml`, Environment `release` (see section 4); invisible characters copied into the form cause this too |
 | Manual CI run fails with duplicate-file errors | Expected for already-published versions; use `dry_run: true` for build-only tests or bump the version |

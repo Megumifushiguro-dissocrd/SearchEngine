@@ -10,7 +10,7 @@ name: publish
 # `id-token: write` and passes NO token/password. One-time setup on PyPI
 # (project -> Manage -> Publishing -> add a publisher) must match:
 #   Owner: Megumifushiguro-dissocrd | Repo: SearchEngine
-#   Workflow: publish.yml           | Environment: (empty)
+#   Workflow: publish.yml           | Environment: release
 
 on:
   push:
@@ -101,6 +101,8 @@ jobs:
     needs: build
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     runs-on: ubuntu-latest
+    environment:
+      name: release # must match the Environment on the PyPI publisher config
     permissions:
       id-token: write # OIDC - mandatory for trusted publishing (no API token)
       contents: read
