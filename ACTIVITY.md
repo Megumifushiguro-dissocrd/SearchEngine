@@ -682,3 +682,33 @@ FINAL CHECKUP.
   binaries until a 0.2.4 release is cut; only Linux wheels published; the
   :8080 server (if still running) is the old 0.2.2 binary — restart onto the
   new build when convenient.
+- [repo] (~12:40) v0.2.4 cut and verified via CI trusted publishing:
+  version bump (pyproject/Cargo/lock), commit 5ec1fa5, tag v0.2.4 → GitHub
+  Actions run 52747533180, all jobs ✓ (Test, Build x86_64, Build aarch64,
+  Publish with attestations). PyPI serves neelsearchengine-0.2.4
+  aarch64+x86_64 wheels + sdist; the simple index lagged the JSON API by
+  ~1–2 min after publish (normal propagation).
+- [phone] v0.2.4 verification: fresh venv `pip install --no-cache-dir
+  NeelSearchEngine` → 0.2.4; `neel-search`/`neel-multishard --version` →
+  0.2.4; `--help` lists HTTP_CONNECT_TIMEOUT / HTTP_RETRIES /
+  HTTP_MAX_REDIRECTS; the task snippet `engine.page("https://zyxobot.top/")`
+  → SUCCESS (title "Zyxo - Leveling, giveaways and tickets for your server"
+  + text); hardened error path live demo vs a TEST-NET blackhole
+  (HTTP_CONNECT_TIMEOUT=2 HTTP_RETRIES=1): "fetch failed for
+  http://192.0.2.1/ after 2 attempts: TCP connect timed out — the server did
+  not answer the connection attempt; it is likely down, overloaded, or
+  filtering this network. Underlying error: ..." with exit code 1 (honest
+  failure, nothing fabricated).
+- [phone] Correction to the Session 11 root-cause note: ureq 2.12.1's own
+  Error Display embeds the request URL ("{url}: Connection Failed: ..."), so
+  the "{url}: " prefix in the user's original message WAS current-code
+  behavior (not an older build). The new describe_error keeps the URL and
+  adds attempt count + phase classification + hint on top.
+- [phone] Local server hygiene: killed the stale Session 9 test leftover
+  (PORT=8091, PID 32255, 0.2.2 venv in /tmp) and the old :8080 server
+  (PID 31415, pre-hardening binary); rebuilt target/release at 0.2.4 (1m06s)
+  and restarted → /health 0.2.4, startup line "HTTP: timeout 25s · connect
+  10s · retries 2 · max redirects 5"; smoke tests: /api/search count 2, all
+  providers ok; /page zyxobot.top → title + final URL ✓.
+- [repo] Committed log + pushed. `pip install --upgrade NeelSearchEngine`
+  now delivers the hardened 0.2.4 binaries (Linux x86_64 + aarch64).
