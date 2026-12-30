@@ -449,7 +449,7 @@ dependencies = [
 
 [[package]]
 name = "neel-search"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "scraper",
  "serde",

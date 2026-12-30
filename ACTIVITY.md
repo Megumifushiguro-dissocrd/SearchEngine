@@ -998,3 +998,43 @@ running on device or via API; add rules for it and update download.md.
   stopped afterwards (start anytime with --serve).
 - Note: KittenBridge is unreleased — ships with the next version bump
   (0.2.7) on the user's go-ahead, together with turbo + download.md.
+
+## Session 16 — research pipeline + download.md rules rewrite + v0.2.7 (2026-12-30, ~19:00–19:55)
+
+User: "add an insane update + make 0.2.7, add more things and rules, make
+the explanation more easier; import NeelSearchEngine compulsory; KittenBridge
+is used when user wants LLM — KittenBridge is OPTIONAL according to user."
+
+- [repo] INSANE UPDATE — `src/research.rs` (new Rust module + 5 unit tests):
+  `neel-search research "topic"` pipeline — live search → top-N pages fetched
+  IN PARALLEL (reuses the turbo thread pool) → cited digest (JSON
+  `neel-research/v1` or raw Markdown). Options: --pages 0-10 (0 =
+  snippet-only top-5 digest, no fetches), --chars 200-20000 unicode-safe
+  excerpts, --format json|md. Per-source honesty: page ok → excerpt + final
+  url + truncated + elapsed_s; page failure → {ok:false,error}; pages=0 →
+  page:null. Stats: wall_seconds, pages_fetched/ok/failed, providers.
+  Wired: lib.rs module, research CLI branch, /research?q=[&pages&chars&
+  format] route (md → text/markdown, 400 missing q, 502 upstream), help +
+  endpoints line, neelsearch.py .research() shim (json → report; md →
+  {topic, markdown}), test_research.py (3 mocked tests), CI test job runs it.
+- [repo] download.md REWRITTEN for clarity: simple words throughout, the
+  compulsory import (`from neelsearch import NeelSearchEngine`) elevated to
+  its own section 3, rules expanded to R1–R9 — R7 revised: KittenBridge is
+  OPTIONAL (only when the user wants an LLM; absent otherwise; never
+  hand-roll ungrounded LLM calls), R8 LLM honesty, R9 bulk work uses
+  turbo/research; templates T1–T8 (new T4 research digest); env table;
+  Rust core map includes research.rs; self-check checklist updated.
+- [repo] Review catch: the /download.md route lost its .to_string() during
+  the /research edit (E0308) — fixed before building.
+- [phone] Verification: cargo fmt --check ✓; cargo test --locked → **55
+  passed** (50 + 5 research) + 1 doc test, no warnings ✓; python unittest
+  → **46 OK** (31 + 3 turbo + 9 kittenbridge + 3 research) ✓; release
+  build ✓ (1m29s). Live demos: research CLI json ("who is neel madanlal",
+  2 pages) → 2/2 pages ok, 2.0s, all 3 providers ok, real 1200-char
+  excerpts (Neel Nanda about page; MahaRERA details); research CLI md
+  ("rust programming language") → clean cited digest (rust-lang.org,
+  "Version 1.101.0" excerpt); /research route json → 2 sources/2 ok/2.11s
+  + md → digest ✓; wrapper .research() → json 2/2 ok 1.18s + md digest ✓.
+- [repo] Version bumped to 0.2.7 (pyproject + Cargo + lock); committed,
+  tagged v0.2.7, pushed — CI trusted publishing runs; verification
+  appended on completion.

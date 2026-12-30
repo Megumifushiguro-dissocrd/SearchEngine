@@ -17,6 +17,7 @@
 
 pub mod ai;
 pub mod multishard;
+pub mod research;
 pub mod search;
 pub mod stats;
 pub mod turbo;

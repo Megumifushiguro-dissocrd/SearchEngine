@@ -35,7 +35,9 @@ fn print_help() {
            neel-search search \"q\" --deep 3    also fetch top 3 pages into the AI context\n  \
            neel-search page <url>             JSON full readable text of any page\n  \
            neel-search turbo \"q1\" \"q2\" ...    superfast parallel batch + cross-query ranking\n  \
-           neel-search turbo --file F | --stdin  [--threads N --limit N --top N]\n\n\
+           neel-search turbo --file F | --stdin  [--threads N --limit N --top N]\n  \
+           neel-search research \"topic\"        search + parallel page fetch + cited digest\n  \
+           neel-search research \"t\" --pages 3 --chars 4000 --format json|md\n\n\
          FLAGS:\n  \
            --deep N        deep-fetch N result pages (max 10)\n  \
            -h, --help      show this help\n  \
@@ -208,6 +210,78 @@ fn cli_mode(args: Vec<String>) {
                 }
             }
         }
+        "research" => {
+            // Research pipeline (Rust core: src/research.rs).
+            let mut pages = 3usize;
+            let mut chars = neel_search::research::DEFAULT_CHARS;
+            let mut format = "json".to_string();
+            let mut topic_words: Vec<String> = Vec::new();
+            let mut i = 1usize;
+            while i < words.len() {
+                let w = words[i].as_str();
+                let next = words.get(i + 1).cloned();
+                match w {
+                    "--pages" | "--chars" => {
+                        let n: usize = match next.and_then(|v| v.parse().ok()) {
+                            Some(n) => n,
+                            None => {
+                                eprintln!("usage: {w} needs a number");
+                                std::process::exit(2);
+                            }
+                        };
+                        if w == "--pages" {
+                            pages = n;
+                        } else {
+                            chars = n;
+                        }
+                        i += 2;
+                    }
+                    "--format" => {
+                        format = match next {
+                            Some(f) if f == "md" || f == "json" => f,
+                            _ => {
+                                eprintln!("usage: --format needs json|md");
+                                std::process::exit(2);
+                            }
+                        };
+                        i += 2;
+                    }
+                    other => {
+                        topic_words.push(other.to_string());
+                        i += 1;
+                    }
+                }
+            }
+            let topic = topic_words.join(" ").trim().to_string();
+            if topic.is_empty() {
+                eprintln!(
+                    "usage: neel-search research \"topic\" [--pages N] [--chars N] [--format json|md]"
+                );
+                std::process::exit(2);
+            }
+            let opts = neel_search::research::ResearchOptions {
+                pages,
+                chars,
+                format: format.clone(),
+            };
+            if format == "md" {
+                match neel_search::research::research_markdown(&topic, &opts) {
+                    Ok(md) => println!("{md}"),
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                match neel_search::research::research_json(&topic, &opts) {
+                    Ok(report) => println!("{}", serde_json::to_string_pretty(&report).unwrap()),
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
         _ => {
             // Bare query without a subcommand: treat everything as the query.
             let query = words.join(" ").trim().to_string();
@@ -266,7 +340,7 @@ fn server_mode() {
         neel_search::search::http_retries(),
         neel_search::search::http_max_redirects(),
     );
-    println!("   Endpoints: / · /search?q= · /api/search?q=[&deep=N&limit=N] · /page?url= · /suggest?q= · /stats · /health · /download.md");
+    println!("   Endpoints: / · /search?q= · /api/search?q=[&deep=N&limit=N] · /page?url= · /research?q=[&pages=&chars=&format=] · /suggest?q= · /stats · /health · /download.md");
 
     for request in server.incoming_requests() {
         std::thread::spawn(move || handle(request));
@@ -436,6 +510,46 @@ fn handle(request: tiny_http::Request) {
                 },
                 Err(e) if e.starts_with("invalid URL") => respond(request, 400, JSON, json_err(&e)),
                 Err(e) => respond(request, 502, JSON, json_err(&e)),
+            }
+        }
+        "/research" => {
+            let topic = params.get("q").cloned().unwrap_or_default();
+            if topic.trim().is_empty() {
+                respond(
+                    request,
+                    400,
+                    JSON,
+                    json_err("missing required parameter 'q'"),
+                );
+                return;
+            }
+            let pages = param_usize(&params, "pages");
+            let chars_raw = param_usize(&params, "chars");
+            let chars = if chars_raw == 0 {
+                neel_search::research::DEFAULT_CHARS
+            } else {
+                chars_raw
+            };
+            let format = if params.get("format").map(|f| f == "md").unwrap_or(false) {
+                "md"
+            } else {
+                "json"
+            };
+            let opts = neel_search::research::ResearchOptions {
+                pages,
+                chars,
+                format: format.to_string(),
+            };
+            if format == "md" {
+                match neel_search::research::research_markdown(&topic, &opts) {
+                    Ok(md) => respond(request, 200, "text/markdown; charset=utf-8", md),
+                    Err(e) => respond(request, 502, JSON, json_err(&e)),
+                }
+            } else {
+                match neel_search::research::research_json(&topic, &opts) {
+                    Ok(report) => respond(request, 200, JSON, report.to_string()),
+                    Err(e) => respond(request, 502, JSON, json_err(&e)),
+                }
             }
         }
         "/download.md" => respond(

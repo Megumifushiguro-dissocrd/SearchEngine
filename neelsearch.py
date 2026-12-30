@@ -111,6 +111,30 @@ class NeelSearchEngine:
             raise RuntimeError(proc.stderr.strip() or "turbo failed")
         return json.loads(proc.stdout)
 
+    def research(self, topic: str, pages: int = 3, chars: int = 4000, fmt: str = "json") -> dict:
+        """Research digest — search + parallel page fetches + citations (Rust).
+
+        pages 0-10: top results included AND page-fetched (0 = snippet-only
+        digest of the top 5); chars = per-page excerpt size (200-20000);
+        fmt "json" -> the neel-research/v1 report dict; fmt "md" ->
+        {"topic", "markdown"} with the raw Markdown digest. Raises
+        RuntimeError with the honest CLI stderr on failure.
+        """
+        args = [
+            self.binary,
+            "research",
+            str(topic),
+            "--pages", str(pages),
+            "--chars", str(chars),
+            "--format", str(fmt),
+        ]
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout)
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.strip() or "research failed")
+        if str(fmt) == "md":
+            return {"topic": str(topic), "markdown": proc.stdout}
+        return json.loads(proc.stdout)
+
     def _run(self, mode: str, arg: str, deep: int = 0) -> dict:
         args = [self.binary, mode, arg]
         if mode == "search" and deep > 0:

@@ -1,35 +1,26 @@
 # NeelSearchEngine — AI Integration Guide (`download.md`)
 
-> **How to use this file:** download it and hand it to any AI assistant
-> (ChatGPT, Claude, Gemini, a local LLM…), then ask for the code you need
-> ("write me a script that searches X", "make a batch research tool", …).
-> The AI understands NeelSearchEngine from this file alone and must generate
-> working code that follows the contract in section 3. Humans: everything
-> here also works as plain documentation.
+> **How to use this file:** download it → give it to your AI (ChatGPT,
+> Claude, Gemini, a local LLM…) → ask for the code you need. The AI learns
+> NeelSearchEngine from this file alone and must generate working code that
+> follows the rules in section 4. Humans: it also works as plain docs.
 
 ---
 
-## 1. What NeelSearchEngine is
+## 1. What is NeelSearchEngine? (simple words)
 
-- **Native Rust scraper search engine** — no API keys, no signup. Providers:
-  DuckDuckGo Lite (primary) + Bing RSS + Wikipedia, queried **in parallel**,
-  merged and deduplicated, with an honest per-provider status report
-  (`ok` / `empty` / `error`). Results are **never fabricated**.
-- **All hot paths are Rust** (search providers, HTTP agent with configurable
-  timeouts/retries/backoff, page fetcher, thread pools, sharding,
-  aggregation/ranking). Python is a **thin wrapper** that execs the native
-  binary — speed-critical work never lives in Python loops.
-- **MultiShard**: Discord-style search sharding (a batch of N queries divides
-  round-robin across shards; `shard_counts` shows the divide; idle shards
-  sleep and wake on demand).
-- **AFK daemon**: idle → sleeps (engine pinned to the best CPU core),
-  activity → wakes and restores. `Afk_time` = idle seconds before sleep.
-- **KittenBridge**: `api/LLM → KittenBridge → NeelSearchEngine` — wires any
-  LLM (on-device via Ollama/llama.cpp, or a cloud API) to grounded search
-  answers with citations; also runs as a small HTTP API (`POST /bridge`).
-- Installs via pip → console commands: `neel-search`, `neel-multishard`,
-  `neel-afk`; Python modules: `neelsearch`, `KittenBridge`, `SearchEngine`,
-  `MultiShard`, `neel_afk`.
+- A **search engine that runs on your own device**, written in **Rust**
+  (that's why it's fast). No API keys. No signup.
+- It searches **DuckDuckGo + Bing + Wikipedia at the same time**, merges the
+  results, and removes duplicates.
+- It is **honest**: if a provider fails or rate-limits, it says so in the
+  `providers` field. It **never invents results**.
+- It can also: read any web page (`.page`), run **super-fast batch searches**
+  with ranking (`.turbo`), and build **research digests with citations**
+  (`.research` — searches, opens the top pages in parallel, quotes them).
+- **Optional:** `KittenBridge` connects a real LLM (on-device like Ollama,
+  or a cloud API) so the LLM can answer using live search results. You only
+  use it **if you want an LLM in the loop**.
 
 ## 2. Install (pick one)
 
@@ -37,194 +28,179 @@
 # glibc Linux (x86_64 / aarch64, glibc >= 2.34) — prebuilt wheel, no Rust:
 pip install NeelSearchEngine
 
-# Termux / Android — one-time Rust, then native build (~1-2 min):
+# Termux / Android — one-time Rust install, then it compiles natively:
 pkg update && pkg install -y rust
 pip install NeelSearchEngine
 
-# Anywhere with Rust (source build):
+# Anywhere with Rust (from source):
 #   git clone https://github.com/Megumifushiguro-dissocrd/SearchEngine
 #   cd SearchEngine && pip install .        (or: cargo build --release)
 
-# Verify:
+# Check it works:
 neel-search --version
 ```
 
-Python import (the canonical, **mandatory** line for generated code):
+## 3. THE one compulsory import
+
+Every piece of generated code that uses the engine **must start with**:
 
 ```python
 from neelsearch import NeelSearchEngine
 ```
 
-## 3. HARD CONTRACT for AI-generated code
+This is rule **R1** below — it is not optional and has no exceptions.
+(`KittenBridge` is a separate, OPTIONAL import — see R7.)
 
-These rules are compulsory. If you (the AI) generate code that uses
-NeelSearchEngine, you MUST:
+## 4. The rules (AI-generated code must follow ALL of them)
 
-- **R1 — Mandatory import:** every generated snippet starts with
-  `from neelsearch import NeelSearchEngine`. No snippet is complete
-  without it.
+- **R1 — Compulsory import:** every snippet that uses the engine contains
+  `from neelsearch import NeelSearchEngine` as its first import. Code that
+  searches without this import is wrong. Period.
 - **R2 — Only real APIs:** use only the classes, methods, flags and JSON
-  keys documented in section 4. Never invent methods, parameters, endpoints
-  or fields.
-- **R3 — Never fabricate:** no invented results, URLs, titles, counts or
-  "example outputs" that pretend to be real. Upstream providers can be
-  rate-limited or blocked at any time — the engine reports this honestly and
-  generated code must handle it (check `providers` statuses; never assume a
-  provider succeeded).
-- **R4 — Speed lives in Rust:** if the user asks for "faster", "more
-  complex", or "heavy lifting", extend/point at the Rust core (section 5),
-  not Python loops. Python stays a thin shim.
-- **R5 — Honest failures:** wrap calls in `try/except RuntimeError` — the
-  wrapper raises with the CLI's real stderr on failure. Never swallow errors
-  silently or print fake success.
-- **R6 — Runnable shape:** generated scripts end with an
-  `if __name__ == "__main__":` demo and print what they got (counts,
-  providers, timings), so the user can verify with real output.
-- **R7 — LLM wiring goes through KittenBridge:** if generated code lets an
-  LLM answer from engine results (on-device or API), use
-  `from KittenBridge import KittenBridge` with `bridge.ask(...)` or the
-  `POST /bridge` HTTP API — never hand-roll an LLM call that bypasses the
-  bridge's grounding (the bridge only ever sends REAL engine results to the
-  model, numbered, and demands citations).
-- **R8 — LLM honesty:** the LLM prompt must restrict the model to the
-  provided results ("answer ONLY from the numbered results, cite [n]");
-  surface `answer: null` + `error` when no LLM is configured or the call
-  fails — never present a model's guesses as searched facts.
+  keys in section 6. Never invent methods, parameters, endpoints or fields.
+- **R3 — Never fabricate:** no made-up results, URLs, titles, counts or
+  fake "example outputs". Upstream providers can rate-limit or block at any
+  time; check the `providers` statuses in real responses and report them.
+- **R4 — Speed lives in Rust:** the engine's hot paths (providers, thread
+  pools, page fetches, ranking) are Rust. If the user wants "faster" or
+  "more complex", extend the Rust core (section 8) — never write Python
+  loops that redo search work. Python stays a thin shim.
+- **R5 — Honest failures:** wrap engine calls in `try/except RuntimeError`
+  (the wrapper raises with the CLI's real stderr). Never swallow errors or
+  print fake success.
+- **R6 — Runnable shape:** scripts end with an `if __name__ == "__main__":`
+  demo that prints real, verifiable output (counts, providers, timings).
+- **R7 — KittenBridge is OPTIONAL:** add `KittenBridge` (LLM connection)
+  **only when the user explicitly wants an LLM** in the loop (device or
+  cloud). If they don't, generate search-only code — no KittenBridge, no
+  LLM calls at all. If they DO want an LLM: connect it **through
+  KittenBridge** (section 6.2) and never hand-roll an ungrounded LLM call.
+- **R8 — LLM honesty (only when an LLM is used):** the model answers ONLY
+  from the numbered engine results and cites them as [1], [2], …; when no
+  LLM is configured or the LLM fails, `answer` is `null` with an honest
+  `error` — never present model guesses as searched facts.
+- **R9 — Use the fast tools for bulk work:** multiple topics → `.turbo(...)`
+  (parallel batch + cross-query ranking); "research topic X" →
+  `.research(...)` (cited digest). Don't hand-roll query loops.
 
-## 4. API reference (the ONLY allowed surface)
-
-### 4.1 `NeelSearchEngine(binary=None, timeout=90)`
-
-Locates the native binary (env `NEEL_SEARCH_BIN` → bundled package → repo
-`target/` → PATH).
-
-**`.search(query: str, deep: int = 0) -> dict`**
-Returns: `query`, `count`, `results` (list of `{title, url, snippet, engine}`),
-`providers` (`{name: {status: ok|empty|error, count, error?}}`), `answer`
-(AI summary object or `null` — no AI key configured), `instant` (instant
-answer or `null`). `deep=N` also fetches the top N pages into the AI context.
-
-**`.page(url: str) -> dict`**
-Returns `{url (final URL after redirects), title, text, truncated}` —
-readable text of any page (scripts/styles stripped; body capped by
-`MAX_PAGE_BYTES`, default 5 MiB).
-
-**`.turbo(queries, threads=4, limit=5, top=20) -> dict`** — *super-fast*
-Runs every query in parallel across a Rust thread pool, dedupes globally,
-ranks URLs by cross-query hit count. Returns the `neel-turbo/v1` report:
-`queries_requested/run/skipped_empty`, `threads`, `limit_per_query`,
-`wall_seconds`, `throughput_qps`, `queries_ok/queries_empty/queries_error`,
-`results_total`, `unique_results`, `latency_s {avg,min,p50,p95,max}`,
-`providers {name: {ok,empty,error}}`, `ranked_top [{url,title,hits,engines,
-queries,snippet}]`, `per_query [{query,count,elapsed_s,error,providers,
-results}]`. Limits: ≤500 queries, threads clamped 1..=16, `limit=0` =
-unlimited.
-
-**Failures:** all three raise `RuntimeError` containing the honest CLI
-stderr (never fake data).
-
-### 4.2 Sharding & AFK (optional, advanced)
+## 5. Quick start (the 30-second version)
 
 ```python
-from SearchEngine import SearchAfk      # config path or dict
-afk = SearchAfk("afk_config.json")
-out = afk.search_many(["q1", "q2", ...], limit=5, merge=True)
-# out["shard_counts"] shows the Discord-style divide, e.g. {"alpha": 10, "beta": 10}
-afk.shutdown()
+from neelsearch import NeelSearchEngine          # ← R1: compulsory
+
+engine = NeelSearchEngine()
+data = engine.search("rust programming language")
+print(data["count"], data["providers"])
+for r in data["results"]:
+    print("-", r["title"], "|", r["url"], "|", r["engine"])
 ```
 
-Config keys (see `afk_config.json`): `Url`, `Sharding` (count or
-`"unlimited"`), `MultiShard_capacity` (default 10), `Multi1_name`/`Multi2_name`
-(named shards), `Afk_time` (idle seconds → sleep; governs shard sleep when
-`MultiShard_sleep_after` is unset), `Ram_limit_percent` (default 95 → exit 137).
+## 6. API reference (the ONLY allowed surface)
 
-### 4.3 CLI
+### 6.1 `NeelSearchEngine(binary=None, timeout=90)`
+
+| Method | Returns | Notes |
+|---|---|---|
+| `.search(query, deep=0)` | `{query, count, results[{title,url,snippet,engine}], providers{name:{status: ok\|empty\|error, count, error?}}, answer, instant}` | `deep=N` also fetches top N pages into the AI context |
+| `.page(url)` | `{url (final, after redirects), title, text, truncated}` | readable text; body capped by `MAX_PAGE_BYTES` (5 MiB default) |
+| `.turbo(queries, threads=4, limit=5, top=20)` | `neel-turbo/v1` report: `wall_seconds, throughput_qps, queries_ok/empty/error, results_total, unique_results, latency_s{avg,min,p50,p95,max}, providers, ranked_top[{url,title,hits,engines,queries,snippet}], per_query[...]` | parallel batch in the Rust pool; ≤500 queries; threads 1–16; `limit=0` unlimited |
+| `.research(topic, pages=3, chars=4000, fmt="json")` | `neel-research/v1` report: `{topic, count, sources[{n,title,url,engine,snippet,page{ok,title,url,excerpt,truncated,elapsed_s}\|{ok:false,error}\|null}], stats{wall_seconds,pages_ok,pages_failed,providers}}`; `fmt="md"` → `{topic, markdown}` | searches, fetches top `pages` pages **in parallel**, quotes excerpts; `pages=0` = snippet-only digest of top 5 |
+
+Failures: all raise `RuntimeError` with the honest CLI stderr.
+
+### 6.2 `KittenBridge` — OPTIONAL, only when the user wants an LLM
+
+```python
+from KittenBridge import KittenBridge   # only if the user asked for an LLM
+
+bridge = KittenBridge(llm="none")       # or "device" / "api"
+r = bridge.ask("who is neel madanlal")  # search-grounded answer + citations
+```
+
+- Flow: `api/LLM =====> KittenBridge =====> NeelSearchEngine (Rust)`.
+- LLM modes (`llm=` or `KITTEN_LLM` env): `"none"` (search-only,
+  `answer=null`), `"device"` (on-device OpenAI-compatible LLM — Ollama
+  default `http://127.0.0.1:11434/v1/chat/completions`; env
+  `KITTEN_DEVICE_LLM_URL`, `KITTEN_DEVICE_MODEL`; no key), `"api"` (cloud —
+  `OPENAI_API_KEY` **required**, `OPENAI_BASE_URL`, `KITTEN_API_MODEL`/
+  `OPENAI_MODEL`).
+- `r = bridge.ask(question, llm=None, limit=5, deep=0)` → `{ok, question,
+  llm, answer, llm_model, citations[{n,title,url,engine,snippet}],
+  search{count,providers}, elapsed_s, error}`.
+- Also `.search()`/`.page()` passthroughs and `.handle_request(dict)`
+  (API entry, never raises on bad input).
+- HTTP API: `python3 KittenBridge.py --serve [--port 8090]` (binds
+  127.0.0.1) → `POST /bridge {"query","llm","limit","deep"}`, `GET /health`,
+  `GET /`. One-shot: `python3 KittenBridge.py --ask "..." --llm none`.
+- Honesty (R8): the LLM is instructed to answer ONLY from the numbered
+  results with citations; failures give `answer: null` + `error`.
+
+### 6.3 `SearchAfk` / MultiShard — OPTIONAL sharding
+
+```python
+from SearchEngine import SearchAfk
+afk = SearchAfk("afk_config.json")            # config: Sharding, MultiN_name,
+out = afk.search_many([...], limit=5, merge=True)   # MultiShard_capacity, ...
+print(out["shard_counts"])                    # Discord-style divide, e.g.
+afk.shutdown()                                # {"alpha": 10, "beta": 10}
+```
+
+`Afk_time` = idle seconds before sleep (governs shard sleep when
+`MultiShard_sleep_after` is unset). Details: `TUTORIAL.md` / `SETUP.md`.
+
+### 6.4 CLI cheat sheet
 
 ```bash
-neel-search search "query" [--deep N]     # JSON results (+AI answer if key set)
-neel-search page <url>                    # JSON full readable text
-neel-search turbo "q1" "q2" ...           # super-fast parallel batch + ranking
-neel-search turbo --file queries.txt      # one query per line
-cat queries.txt | neel-search turbo --stdin
-neel-search turbo ... --threads N --limit N --top N   # 4 / 5 / 20 defaults
-neel-search                               # server: UI + JSON API on 127.0.0.1:8080 (PORT env)
+neel-search search "query" [--deep N]      # JSON results
+neel-search page <url>                     # JSON readable text
+neel-search turbo "q1" "q2" | --file F | --stdin [--threads N --limit N --top N]
+neel-search research "topic" [--pages 3 --chars 4000 --format json|md]
+neel-search                                # server: UI + JSON API on 127.0.0.1:8080 (PORT env)
 neel-multishard --config C [--status | -q Q -q Q --merge --limit N]
 neel-afk --config C [--status | --init-config P | --force | --once | --benchmark[-live]]
+python3 KittenBridge.py [--serve --port 8090 | --ask "..." --llm none|device|api]
 ```
 
-### 4.4 HTTP API (server mode, binds 127.0.0.1 only)
+### 6.5 HTTP API (engine server, binds 127.0.0.1 only)
 
 | Endpoint | Returns |
 |---|---|
 | `GET /api/search?q=...[&limit=N&deep=N]` | JSON search report |
+| `GET /research?q=topic[&pages=N&chars=N&format=json\|md]` | JSON digest or raw Markdown |
 | `GET /page?url=...` | JSON page content (400 invalid URL, 502 upstream) |
-| `GET /suggest?q=...` | autocomplete suggestions |
-| `GET /health` · `GET /stats` | liveness / counters |
+| `GET /suggest?q=...` · `GET /health` · `GET /stats` | autocomplete / liveness / counters |
 | `GET /download.md` | **this guide** |
 | `GET /search?q=...` | HTML UI |
 
-### 4.5 `KittenBridge` — LLM ⇄ engine bridge (device or API)
+### 6.6 Env vars quick table
 
-```python
-from KittenBridge import KittenBridge
+| Var | What | Default |
+|---|---|---|
+| `PORT` | server port | `8080` |
+| `MAX_RESULTS` | optional per-query cap | unlimited |
+| `CACHE_TTL` | repeat-query cache seconds (0=off) | `300` |
+| `HTTP_TIMEOUT` / `HTTP_CONNECT_TIMEOUT` | overall / connect seconds | `25` / `10` |
+| `HTTP_RETRIES` / `HTTP_MAX_REDIRECTS` | transient-error retries / redirect cap | `2` / `5` |
+| `MAX_PAGE_BYTES` | body cap (0=off) | 5 MiB |
+| `DEEP_PAGE_CHARS` | deep-mode page excerpt chars | `4000` |
+| `GEMINI_API_KEY` / `OPENAI_API_KEY` | engine AI answers (+`OPENAI_BASE_URL`, models) | — |
+| `KITTEN_LLM` / `KITTEN_DEVICE_LLM_URL` / `KITTEN_DEVICE_MODEL` | KittenBridge defaults | `none` / Ollama / `llama3.2` |
 
-bridge = KittenBridge(llm="none")                    # search-only
-r = bridge.ask("who is neel madanlal", limit=5)      # + device/api answer
-```
+## 7. Templates (copy-adapt — never invent beyond these)
 
-Flow: `api/LLM =====> KittenBridge =====> NeelSearchEngine (Rust)`.
-
-LLM modes (`llm=` param or `KITTEN_LLM` env):
-- `"none"` — search-only: real results + citations, `answer: null`
-- `"device"` — on-device LLM, OpenAI-compatible endpoint (Ollama default
-  `http://127.0.0.1:11434/v1/chat/completions`; also llama.cpp/LM Studio).
-  Env: `KITTEN_DEVICE_LLM_URL`, `KITTEN_DEVICE_MODEL` (default `llama3.2`).
-  No API key needed.
-- `"api"` — cloud OpenAI-compatible API. Env: `OPENAI_API_KEY` (**required**,
-  honest error if missing), `OPENAI_BASE_URL` (default
-  `https://api.openai.com/v1`), `KITTEN_API_MODEL`/`OPENAI_MODEL`
-  (default `gpt-4o-mini`).
-
-Methods: `.ask(question, llm=None, limit=5, deep=0)` → `{ok, question, llm,
-answer, llm_model, citations[{n,title,url,engine,snippet}], search{count,
-providers}, elapsed_s, error}` (engine failures raise RuntimeError — wrapper
-contract; LLM failures return `answer: null` + honest `error`). `.search()`
-/ `.page()` passthroughs. `.handle_request(dict)` — API entry, never raises
-on bad input.
-
-HTTP API: `python3 KittenBridge.py --serve [--port 8090]` (binds
-127.0.0.1) → `POST /bridge {"query","llm","limit","deep"}` + `GET /health`
-+ `GET /` (info). One-shot CLI:
-`python3 KittenBridge.py --ask "..." [--llm none|device|api] [--limit N] [--deep N]`.
-
-## 5. Rust core map (for "make it faster / more complex" requests)
-
-| File | What lives there |
-|---|---|
-| `src/search.rs` | providers (DDG Lite, Bing RSS, Wikipedia), HTTP agent (timeouts, retries, exponential backoff, redirect limit), page fetcher, dedupe keys |
-| `src/turbo.rs` | **turbo**: bounded thread pool, cross-query aggregation, hit ranking, latency/throughput stats |
-| `src/multishard.rs` | shard workers, idle sleep/wake, named shards, RAM guard |
-| `src/lib.rs` | in-memory cache, `ask`/`ask_deep`/`page` bindings |
-| `src/main.rs` | CLI + HTTP server |
-| `neelsearch.py` / `MultiShard.py` / `SearchEngine.py` | thin Python shims (subprocess → native binary) |
-| `KittenBridge.py` | thin Python bridge: device/api LLM ⇄ engine orchestration + `POST /bridge` HTTP API — all search stays in Rust (rule R4) |
-
-Rule R4 in practice: a new speed feature = a new Rust module/function with
-unit tests, exposed via CLI flag or a thin wrapper method. Do NOT implement
-parallel search loops in Python.
-
-## 6. Generation templates (adapt — never invent beyond these)
-
-### T1 — Simple search (minimum compliant snippet)
+### T1 — Simple search (minimum compliant snippet: R1 inside)
 
 ```python
 from neelsearch import NeelSearchEngine
 
 engine = NeelSearchEngine()
-data = engine.search("rust programming language")
-print("count:", data["count"], "| providers:", data["providers"])
-for r in data["results"]:
-    print("-", r["title"], "|", r["url"], "|", r["engine"])
+try:
+    data = engine.search("rust programming language")
+    print("count:", data["count"], "| providers:", data["providers"])
+    for r in data["results"]:
+        print("-", r["title"], "|", r["url"], "|", r["engine"])
+except RuntimeError as e:
+    print("search failed:", e)   # honest failure (R5)
 ```
 
 ### T2 — Page reader / summarizer input
@@ -238,7 +214,7 @@ print(page["title"])
 print(page["text"][:500])   # feed page["text"] to your LLM of choice
 ```
 
-### T3 — Super-fast batch research (turbo, Rust core)
+### T3 — Super-fast batch (turbo, Rust thread pool + ranking)
 
 ```python
 from neelsearch import NeelSearchEngine
@@ -254,19 +230,63 @@ for hit in report["ranked_top"]:
     print(f'[{hit["hits"]} hits] {hit["title"]} — {hit["url"]}')
 ```
 
-### T4 — Sharded batch (MultiShard divide, honest per-shard counts)
+### T4 — Research digest (search + parallel page fetches + citations)
+
+```python
+from neelsearch import NeelSearchEngine
+
+engine = NeelSearchEngine()
+# JSON digest:
+digest = engine.research("who is neel madanlal", pages=3, chars=2000)
+for s in digest["sources"]:
+    print(f'[{s["n"]}] {s["title"]} — {s["url"]}')
+    if s["page"] and s["page"].get("ok"):
+        print("   ", s["page"]["excerpt"][:200])
+# ...or Markdown:
+md = engine.research("who is neel madanlal", pages=2, fmt="md")["markdown"]
+print(md[:400])
+```
+
+### T5 — Sharded batch (OPTIONAL MultiShard divide)
 
 ```python
 from SearchEngine import SearchAfk
 
-afk = SearchAfk("afk_config.json")   # Sharding: 2, named alpha/beta
+afk = SearchAfk("afk_config.json")
 out = afk.search_many(["who is neel madanlal"] * 20, limit=2, merge=True)
-print("search_count:", out["search_count"], "| shard_counts:", out["shard_counts"])
-print("errors:", out["errors"])
+print("shard_counts:", out["shard_counts"], "| errors:", out["errors"])
 afk.shutdown()
 ```
 
-### T5 — HTTP client (when a server is already running)
+### T6 — LLM answers from live search (OPTIONAL — only if the user wants an LLM, R7)
+
+```python
+from KittenBridge import KittenBridge
+
+bridge = KittenBridge(llm="device")   # on-device (Ollama default);
+                                      # "api" for cloud; "none" = search-only
+r = bridge.ask("who is neel madanlal")
+print("answer:", r["answer"])         # None + r["error"] if LLM missing/down
+for c in r["citations"]:
+    print(f'[{c["n"]}] {c["title"]} — {c["url"]}')
+```
+
+### T7 — KittenBridge HTTP API (OPTIONAL — only if the user wants an LLM, R7)
+
+```python
+import json, subprocess, time, urllib.request
+
+subprocess.Popen(["python3", "KittenBridge.py", "--serve", "--port", "8090"])
+time.sleep(1)
+req = urllib.request.Request(
+    "http://127.0.0.1:8090/bridge",
+    data=json.dumps({"query": "rust release", "llm": "none"}).encode(),
+    headers={"Content-Type": "application/json"},
+)
+print(json.load(urllib.request.urlopen(req, timeout=60)))
+```
+
+### T8 — HTTP client (engine server already running)
 
 ```python
 import json, urllib.parse, urllib.request
@@ -282,44 +302,33 @@ print(api_search("rust programming")["count"])
 # This guide is downloadable at: GET /download.md
 ```
 
-### T6 — LLM answers from live search (KittenBridge, device or API)
+## 8. Rust core map (for "make it faster / more complex" requests — R4)
 
-```python
-from KittenBridge import KittenBridge
+| File | What lives there |
+|---|---|
+| `src/search.rs` | providers (DDG Lite, Bing RSS, Wikipedia), HTTP agent (timeouts, retries, exponential backoff, redirect limit), page fetcher, dedupe keys |
+| `src/turbo.rs` | turbo: bounded thread pool, cross-query aggregation, hit ranking, latency/throughput stats |
+| `src/research.rs` | research pipeline: search → parallel page fetch (reuses the turbo pool) → cited digest (JSON/Markdown) |
+| `src/multishard.rs` | shard workers, idle sleep/wake, named shards, RAM guard |
+| `src/lib.rs` | in-memory cache, `ask`/`ask_deep`/`page` bindings |
+| `src/main.rs` | CLI + HTTP server |
+| `neelsearch.py` / `KittenBridge.py` / `MultiShard.py` / `SearchEngine.py` | thin Python shims (subprocess → native binary; bridge orchestration) |
 
-bridge = KittenBridge(llm="device")   # on-device LLM (Ollama default);
-                                      # "api" for cloud, "none" = search-only
-r = bridge.ask("who is neel madanlal")
-print("answer:", r["answer"])
-for c in r["citations"]:
-    print(f'[{c["n"]}] {c["title"]} — {c["url"]}')
-```
+Rule R4 in practice: a new speed feature = a new Rust module/function with
+unit tests, exposed via a CLI flag or a thin wrapper method. Do NOT
+implement search or fetch loops in Python.
 
-### T7 — KittenBridge HTTP API (api ==== > KittenBridge)
+## 9. Self-check BEFORE the AI answers (must verify its own output)
 
-```python
-import json, subprocess, time, urllib.request
-
-subprocess.Popen(["python3", "KittenBridge.py", "--serve", "--port", "8090"])
-time.sleep(1)
-req = urllib.request.Request(
-    "http://127.0.0.1:8090/bridge",
-    data=json.dumps({"query": "rust release", "llm": "none"}).encode(),
-    headers={"Content-Type": "application/json"},
-)
-print(json.load(urllib.request.urlopen(req, timeout=60)))
-```
-
-## 7. Self-check BEFORE answering (AI must verify its own output)
-
-- [ ] Snippet contains `from neelsearch import NeelSearchEngine` (R1)
-- [ ] Only APIs/flags/keys from section 4 are used (R2)
+- [ ] Snippet's first import is `from neelsearch import NeelSearchEngine` (R1 — compulsory)
+- [ ] KittenBridge / LLM code appears ONLY because the user asked for an LLM (R7); if not, it's absent
+- [ ] Only APIs/flags/keys from section 6 are used (R2)
 - [ ] No fabricated results or fake "example outputs" (R3)
-- [ ] Performance work points at the Rust core, section 5 (R4)
+- [ ] Performance work points at the Rust core, section 8 (R4)
 - [ ] `try/except RuntimeError` around engine calls (R5)
 - [ ] `if __name__ == "__main__":` demo prints real verifiable output (R6)
-- [ ] LLM-augmented code routes through KittenBridge (R7) and keeps the
-      answer-ONLY-from-results + citations rule (R8)
+- [ ] LLM answers restricted to provided results + citations (R8, when an LLM is used)
+- [ ] Bulk work uses turbo/research, not hand-rolled loops (R9)
 
-*NeelSearchEngine — MIT licensed. Report upstream provider errors honestly;
-the engine never invents results, and neither should your code.*
+*NeelSearchEngine — MIT licensed. The engine never invents results;
+generated code must never either.*
