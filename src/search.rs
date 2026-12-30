@@ -1,8 +1,12 @@
 //! The scraper engine of NeelSearchEngine.
 //!
-//! Primary source: DuckDuckGo **Lite** (phone-friendly, plain HTML, no JS).
-//! Secondary source: Bing RSS, queried **in parallel**.
-//! Results are merged and deduplicated. No limits, no API keys, no browser.
+//! Sources queried in parallel:
+//!   - DuckDuckGo **Lite** (primary, phone-friendly plain HTML)
+//!   - Bing RSS
+//!   - Wikipedia search API (enrichment)
+//!
+//! Plus: DuckDuckGo instant answers, suggestions, and a full page fetcher.
+//! No results limit, no fetch limit, no API keys, no browser.
 
 use crate::util::{clean_ws, percent_decode, percent_encode};
 use scraper::{Html, Selector};
@@ -43,6 +47,11 @@ fn fetch(agent: &ureq::Agent, url: &str) -> Result<String, String> {
     Ok(body)
 }
 
+/// One retry on transient failure — no re-encoding needed.
+fn fetch_retry(agent: &ureq::Agent, url: &str) -> Result<String, String> {
+    fetch(agent, url).or_else(|_| fetch(agent, url))
+}
+
 /// Query every engine in parallel, merge and dedupe. Unlimited results.
 pub fn web_search(query: &str) -> Result<Vec<SearchResult>, String> {
     let q = percent_encode(query);
@@ -52,31 +61,36 @@ pub fn web_search(query: &str) -> Result<Vec<SearchResult>, String> {
         let q = q.clone();
         move || {
             let url = format!("https://lite.duckduckgo.com/lite/?q={q}");
-            fetch(&agent, &url)
-                .ok()
-                .and_then(|html| {
-                    let r = parse_ddg_lite(&html);
-                    (!r.is_empty()).then_some(r)
-                })
+            fetch_retry(&agent, &url).ok().and_then(|html| {
+                let r = parse_ddg_lite(&html);
+                (!r.is_empty()).then_some(r)
+            })
         }
     });
 
     let bing = std::thread::spawn({
         let agent = agent();
+        let q = q.clone();
         move || {
             let url = format!("https://www.bing.com/search?q={q}&format=rss");
-            fetch(&agent, &url)
-                .ok()
-                .and_then(|xml| {
-                    let r = parse_bing_rss(&xml);
-                    (!r.is_empty()).then_some(r)
-                })
+            fetch_retry(&agent, &url).ok().and_then(|xml| {
+                let r = parse_bing_rss(&xml);
+                (!r.is_empty()).then_some(r)
+            })
+        }
+    });
+
+    let wiki = std::thread::spawn({
+        let agent = agent();
+        move || {
+            let r = search_wikipedia(&agent, &q);
+            (!r.is_empty()).then_some(r)
         }
     });
 
     let mut out: Vec<SearchResult> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for handle in [lite, bing] {
+    for handle in [lite, bing, wiki] {
         if let Ok(Some(results)) = handle.join() {
             for r in results {
                 if seen.insert(dedupe_key(&r.url)) {
@@ -140,34 +154,15 @@ pub fn parse_ddg_lite(page: &str) -> Vec<SearchResult> {
     out
 }
 
+/// Parse Bing's RSS output. (No HTML parser here — `<link>` is a void
+/// element in HTML, which would swallow the URL text.)
 pub fn parse_bing_rss(xml: &str) -> Vec<SearchResult> {
-    let doc = Html::parse_document(xml);
-    let (Ok(item_sel), Ok(title_sel), Ok(link_sel), Ok(desc_sel)) = (
-        Selector::parse("item"),
-        Selector::parse("title"),
-        Selector::parse("link"),
-        Selector::parse("description"),
-    ) else {
-        return Vec::new();
-    };
-
     let mut out = Vec::new();
-    for item in doc.select(&item_sel) {
-        let title = item
-            .select(&title_sel)
-            .next()
-            .map(|t| clean_ws(&t.text().collect::<String>()))
-            .unwrap_or_default();
-        let url = item
-            .select(&link_sel)
-            .next()
-            .map(|t| clean_ws(&t.text().collect::<String>()))
-            .unwrap_or_default();
-        let snippet = item
-            .select(&desc_sel)
-            .next()
-            .map(|t| clean_ws(&t.text().collect::<String>()))
-            .unwrap_or_default();
+    for chunk in xml.split("<item>").skip(1) {
+        let item = chunk.split("</item>").next().unwrap_or(chunk);
+        let title = rss_field(item, "title").unwrap_or_default();
+        let url = rss_field(item, "link").unwrap_or_default();
+        let snippet = rss_field(item, "description").unwrap_or_default();
         if url.starts_with("http") && !title.is_empty() {
             out.push(SearchResult {
                 title,
@@ -180,10 +175,98 @@ pub fn parse_bing_rss(xml: &str) -> Vec<SearchResult> {
     out
 }
 
+fn rss_field(item: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = item.find(&open)? + open.len();
+    let rest = &item[start..];
+    let raw = rest[..rest.find(&close)?].trim();
+    let raw = raw
+        .strip_prefix("<![CDATA[")
+        .and_then(|r| r.strip_suffix("]]>"))
+        .unwrap_or(raw);
+    Some(readable_text(&unescape_basic(raw)))
+}
+
+/// Wikipedia search API — enrichment results in the same shape.
+pub fn search_wikipedia(agent: &ureq::Agent, query: &str) -> Vec<SearchResult> {
+    let url = format!(
+        "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&format=json&srlimit=5",
+        query
+    );
+    match fetch(&agent, &url) {
+        Ok(body) => parse_wikipedia(&body),
+        Err(_) => Vec::new(),
+    }
+}
+
+pub fn parse_wikipedia(json: &str) -> Vec<SearchResult> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let Some(items) = v["query"]["search"].as_array() else {
+        return out;
+    };
+    for it in items {
+        let title = it["title"].as_str().unwrap_or("").trim().to_string();
+        if title.is_empty() {
+            continue;
+        }
+        let snippet = readable_text(it["snippet"].as_str().unwrap_or(""));
+        let slug = percent_encode(&title.replace(' ', "_"))
+            .replace("%28", "(")
+            .replace("%29", ")");
+        out.push(SearchResult {
+            title,
+            url: format!("https://en.wikipedia.org/wiki/{slug}"),
+            snippet,
+            engine: "wikipedia".to_string(),
+        });
+    }
+    out
+}
+
+/// DuckDuckGo Instant Answer API — a short abstract/answer if one exists.
+pub fn instant_answer(agent: &ureq::Agent, query: &str) -> Option<(String, String)> {
+    let url = format!(
+        "https://api.duckduckgo.com/?q={}&format=json&no_html=1&skip_disambig=1",
+        percent_encode(query)
+    );
+    let body = fetch(agent, &url).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let text = ["AbstractText", "Answer", "Definition"]
+        .iter()
+        .find_map(|k| v[*k].as_str().filter(|s| !s.trim().is_empty()))
+        .map(|s| s.trim().to_string())?;
+    let link = v["AbstractURL"].as_str().unwrap_or("").to_string();
+    Some((text, link))
+}
+
+/// DuckDuckGo autocomplete suggestions.
+pub fn suggest(agent: &ureq::Agent, query: &str) -> Vec<String> {
+    let url = format!(
+        "https://duckduckgo.com/ac/?q={}&type=list",
+        percent_encode(query)
+    );
+    let Ok(body) = fetch(agent, &url) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) else {
+        return Vec::new();
+    };
+    v[1].as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn dedupe_key(url: &str) -> String {
     let base = url.split('#').next().unwrap_or(url);
-    base.trim_end_matches('/')
-        .to_ascii_lowercase()
+    base.trim_end_matches('/').to_ascii_lowercase()
 }
 
 /// Fetch any page and return its readable text (scripts/styles stripped).
@@ -281,4 +364,73 @@ fn unescape_basic(s: &str) -> String {
         .replace("&apos;", "'")
         .replace("&nbsp;", " ")
         .replace("&amp;", "&")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ddg_lite() {
+        let html = r#"<table>
+        <tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa&amp;rut=x" class='result-link'>Example <b>A</b></a></td></tr>
+        <tr><td class='result-snippet'>Snippet <b>one</b></td></tr>
+        </table>"#;
+        let r = parse_ddg_lite(html);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].url, "https://example.com/a");
+        assert_eq!(r[0].title, "Example A");
+        assert_eq!(r[0].snippet, "Snippet one");
+        assert_eq!(r[0].engine, "duckduckgo-lite");
+    }
+
+    #[test]
+    fn parses_bing_rss() {
+        let xml = r#"<rss><channel><item>
+        <title>Example Title</title>
+        <link>https://example.org/x</link>
+        <description>Hello &amp; welcome</description>
+        </item></channel></rss>"#;
+        let r = parse_bing_rss(xml);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].title, "Example Title");
+        assert_eq!(r[0].url, "https://example.org/x");
+        assert_eq!(r[0].snippet, "Hello & welcome");
+        assert_eq!(r[0].engine, "bing-rss");
+    }
+
+    #[test]
+    fn parses_wikipedia() {
+        let json = r#"{"query":{"search":[{"title":"Python (programming language)","snippet":"A <span class=\"searchmatch\">high-level</span> language"}]}}"#;
+        let r = parse_wikipedia(json);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].title, "Python (programming language)");
+        assert_eq!(
+            r[0].url,
+            "https://en.wikipedia.org/wiki/Python_(programming_language)"
+        );
+        assert_eq!(r[0].snippet, "A high-level language");
+        assert_eq!(r[0].engine, "wikipedia");
+    }
+
+    #[test]
+    fn resolves_ddg_redirect() {
+        assert_eq!(
+            resolve_ddg_href("//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2F&rut=x"),
+            "https://example.com/"
+        );
+        assert_eq!(
+            resolve_ddg_href("https://direct.example/"),
+            "https://direct.example/"
+        );
+        assert_eq!(resolve_ddg_href("/relative"), "");
+    }
+
+    #[test]
+    fn strips_html_readably() {
+        let t = readable_text(
+            "<p>Hello <b>world</b></p><script>evil()</script><style>.x{}</style> bye &amp; thanks",
+        );
+        assert_eq!(t, "Hello world bye & thanks");
+    }
 }

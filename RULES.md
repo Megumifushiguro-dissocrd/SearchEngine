@@ -24,12 +24,17 @@ timeout_seconds: 25        # HTTP timeout per request
 max_context_results: 6     # results handed to the AI for the answer summary
 max_snippet_chars: 400     # snippet truncation length in the AI prompt
 rate_limit: none           # no limits by design — still be reasonable
-cache: disabled            # every query is scraped live
-engines: duckduckgo-lite (primary) + bing-rss (parallel, merged & deduped)
+cache: enabled             # repeat queries served from memory (CACHE_TTL, default 300s; 0=off)
+engines: duckduckgo-lite (primary) + bing-rss + wikipedia (parallel, merged & deduped)
+enrichment: duckduckgo instant answer (instant field) + /suggest autocomplete
+deep_fetch: supported      # ?deep=N / --deep N fetches top N pages into the AI context
 page_fetch: enabled        # /page?url=... returns full readable text of any result page
+observability: enabled     # /health and /stats endpoints
+cors: open                 # Access-Control-Allow-Origin: *
+tests: enabled             # cargo test covers all parsers
 user_agent: NeoSearchEngine1.0/MozillaAndroind+11.9
 citation_style: "[n] inline numbers matching result order"
-output_format: JSON {query, count, results[], answer|null}
+output_format: JSON {query, count, results[], answer|null, instant|null}
 forbidden: >
   fabricating URLs/titles/snippets, passing memory off as search results,
   impersonating humans.
@@ -43,8 +48,11 @@ forbidden: >
 | CLI page fetch | `./target/release/neel-search page "https://..."` |
 | Python (`import NeelSearchEngine`) | `from neelsearch import NeelSearchEngine; NeelSearchEngine().search("query")` |
 | Rust library | `use neel_search::NeelSearchEngine; NeelSearchEngine::new().ask("query")?` |
-| HTTP search | `GET http://127.0.0.1:8080/api/search?q=...` |
+| CLI deep search | `./target/release/neel-search search "query" --deep 3` |
+| HTTP search | `GET http://127.0.0.1:8080/api/search?q=...` (add `&deep=N` or `&limit=N`) |
 | HTTP page fetch | `GET http://127.0.0.1:8080/page?url=...` |
+| HTTP suggestions | `GET http://127.0.0.1:8080/suggest?q=...` |
+| HTTP health / stats | `GET http://127.0.0.1:8080/health` · `GET http://127.0.0.1:8080/stats` |
 
 Build once with `cargo build --release` (binary: `target/release/neel-search`).
 

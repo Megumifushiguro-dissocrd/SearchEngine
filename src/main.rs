@@ -1,11 +1,20 @@
 mod render;
 
+use neel_search::stats;
 use neel_search::{NeelSearchEngine, SearchResult};
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+use std::sync::OnceLock;
+use std::time::Instant;
 use tiny_http::{Header, Response, Server, StatusCode};
 
 const HTML: &str = "text/html; charset=utf-8";
 const JSON: &str = "application/json; charset=utf-8";
+
+fn started() -> &'static Instant {
+    static STARTED: OnceLock<Instant> = OnceLock::new();
+    STARTED.get_or_init(Instant::now)
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -16,34 +25,90 @@ fn main() {
     server_mode();
 }
 
+fn print_help() {
+    println!(
+        "neel-search {} — unlimited scraper-powered search engine for humans and AI agents\n\n\
+         USAGE (server):\n  \
+           neel-search                        start web UI + JSON API on 127.0.0.1:8080 (PORT to change)\n\n\
+         USAGE (agent CLI):\n  \
+           neel-search search \"query\"         JSON results + AI answer (if key set)\n  \
+           neel-search search \"q\" --deep 3    also fetch top 3 pages into the AI context\n  \
+           neel-search page <url>             JSON full readable text of any page\n\n\
+         FLAGS:\n  \
+           --deep N        deep-fetch N result pages (max 10)\n  \
+           -h, --help      show this help\n  \
+           -V, --version   show version\n\n\
+         ENV:\n  \
+           PORT, MAX_RESULTS (unlimited by default), CACHE_TTL (seconds, 0=off),\n  \
+           DEEP_PAGE_CHARS, GEMINI_API_KEY | OPENAI_API_KEY (+ model/base URL vars)",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
 /// CLI mode — the entry point designed for LLM agents. See RULES.md.
-///
-///   neel-search search <query...>   → JSON results (+ answer if key set)
-///   neel-search page <url>          → JSON full readable text of a page
 fn cli_mode(args: Vec<String>) {
+    if args.iter().any(|w| w == "--help" || w == "-h") {
+        print_help();
+        return;
+    }
+    if args.iter().any(|w| w == "--version" || w == "-V") {
+        println!("neel-search {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+
+    // extract --deep N / --deep=N
+    let mut deep: usize = 0;
+    let mut words: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--deep" {
+            if let Some(v) = args.get(i + 1).and_then(|s| s.parse::<usize>().ok()) {
+                deep = v;
+                i += 2;
+                continue;
+            }
+        } else if let Some(v) = args[i].strip_prefix("--deep=") {
+            if let Ok(n) = v.parse::<usize>() {
+                deep = n;
+                i += 1;
+                continue;
+            }
+        }
+        words.push(args[i].clone());
+        i += 1;
+    }
+
     let engine = NeelSearchEngine::new();
-    let mut words = args;
     let mode = words
         .first()
         .map(String::as_str)
         .unwrap_or("search")
         .to_string();
 
+    let run_search = |query: String| {
+        let res = if deep > 0 {
+            engine.ask_deep(&query, deep)
+        } else {
+            engine.ask(&query)
+        };
+        match res {
+            Ok(resp) => println!("{}", serde_json::to_string_pretty(&resp).unwrap()),
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        }
+    };
+
     match mode.as_str() {
         "search" | "bot" => {
             words.remove(0);
             let query = words.join(" ").trim().to_string();
             if query.is_empty() {
-                eprintln!("usage: neel-search search <query...>");
+                eprintln!("usage: neel-search search <query...> [--deep N]");
                 std::process::exit(2);
             }
-            match engine.ask(&query) {
-                Ok(resp) => println!("{}", serde_json::to_string_pretty(&resp).unwrap()),
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    std::process::exit(1);
-                }
-            }
+            run_search(query);
         }
         "page" => {
             words.remove(0);
@@ -63,13 +128,11 @@ fn cli_mode(args: Vec<String>) {
         _ => {
             // Bare query without a subcommand: treat everything as the query.
             let query = words.join(" ").trim().to_string();
-            match engine.ask(&query) {
-                Ok(resp) => println!("{}", serde_json::to_string_pretty(&resp).unwrap()),
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    std::process::exit(1);
-                }
+            if query.is_empty() {
+                print_help();
+                std::process::exit(2);
             }
+            run_search(query);
         }
     }
 }
@@ -91,8 +154,10 @@ fn server_mode() {
             "disabled (set GEMINI_API_KEY or OPENAI_API_KEY)".to_string()
         }
     );
-    println!("   Fetch limits: none (unlimited)");
-    println!("   CLI: neel-search search \"query\"  |  neel-search page <url>");
+    println!("   Fetch limits: none (unlimited) · cache TTL: {:?}s", {
+        std::env::var("CACHE_TTL").unwrap_or_else(|_| "300".into())
+    });
+    println!("   Endpoints: / · /search?q= · /api/search?q=[&deep=N&limit=N] · /page?url= · /suggest?q= · /stats · /health");
 
     for request in server.incoming_requests() {
         std::thread::spawn(move || handle(request));
@@ -103,7 +168,10 @@ fn respond(request: tiny_http::Request, status: u16, content_type: &str, body: S
     let _ = request.respond(
         Response::from_string(body)
             .with_status_code(StatusCode(status))
-            .with_header(Header::from_bytes("Content-Type", content_type).unwrap()),
+            .with_header(Header::from_bytes("Content-Type", content_type).unwrap())
+            .with_header(Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap())
+            .with_header(Header::from_bytes("Access-Control-Allow-Methods", "GET, OPTIONS").unwrap())
+            .with_header(Header::from_bytes("Access-Control-Allow-Headers", "*").unwrap()),
     );
 }
 
@@ -114,12 +182,26 @@ fn parse_params(qs: &str) -> HashMap<String, String> {
             continue;
         }
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        map.insert(neel_search::util::percent_decode(k), neel_search::util::percent_decode(v));
+        map.insert(
+            neel_search::util::percent_decode(k),
+            neel_search::util::percent_decode(v),
+        );
     }
     map
 }
 
 fn handle(request: tiny_http::Request) {
+    stats::REQUESTS.fetch_add(1, Ordering::Relaxed);
+    if request.method().as_str() == "OPTIONS" {
+        let _ = request.respond(
+            Response::empty(StatusCode(204))
+                .with_header(Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap())
+                .with_header(Header::from_bytes("Access-Control-Allow-Methods", "GET, OPTIONS").unwrap())
+                .with_header(Header::from_bytes("Access-Control-Allow-Headers", "*").unwrap()),
+        );
+        return;
+    }
+
     let url = request.url().to_string();
     let (path, query) = match url.split_once('?') {
         Some((p, q)) => (p.to_string(), q.to_string()),
@@ -130,49 +212,84 @@ fn handle(request: tiny_http::Request) {
     let q = params.get("q").cloned().unwrap_or_default().trim().to_string();
 
     match path.as_str() {
-        "/" => respond(request, 200, HTML, render::home_page(neel_search::ai::is_configured())),
+        "/" => respond(
+            request,
+            200,
+            HTML,
+            render::home_page(neel_search::ai::is_configured()),
+        ),
+        "/health" => respond(
+            request,
+            200,
+            JSON,
+            serde_json::json!({
+                "status": "ok",
+                "version": env!("CARGO_PKG_VERSION"),
+                "ai_enabled": neel_search::ai::is_configured()
+            })
+            .to_string(),
+        ),
+        "/stats" => {
+            let v = serde_json::json!({
+                "uptime_seconds": started().elapsed().as_secs(),
+                "requests": stats::REQUESTS.load(Ordering::Relaxed),
+                "searches": stats::SEARCHES.load(Ordering::Relaxed),
+                "cache_hits": stats::CACHE_HITS.load(Ordering::Relaxed),
+                "ai_enabled": neel_search::ai::is_configured(),
+                "version": env!("CARGO_PKG_VERSION"),
+            });
+            respond(request, 200, JSON, v.to_string());
+        }
+        "/suggest" => {
+            if q.is_empty() {
+                respond(request, 400, JSON, json_err("missing required parameter 'q'"));
+                return;
+            }
+            let suggestions = neel_search::search::suggest(&neel_search::search::agent(), &q);
+            let v = serde_json::json!({ "query": q, "suggestions": suggestions });
+            respond(request, 200, JSON, v.to_string());
+        }
         "/search" => {
             if q.is_empty() {
-                respond(request, 200, HTML, render::home_page(neel_search::ai::is_configured()));
+                respond(
+                    request,
+                    200,
+                    HTML,
+                    render::home_page(neel_search::ai::is_configured()),
+                );
             } else {
-                let (results, answer, error) = run_search(&q);
+                let deep = param_usize(&params, "deep").min(10);
+                let (results, answer, error) = run_search(&q, deep);
                 let body = render::search_page(&q, &results, answer.as_ref(), error.as_deref());
                 respond(request, 200, HTML, body);
             }
         }
         "/api/search" => {
             if q.is_empty() {
-                let err = serde_json::json!({ "error": "missing required parameter 'q'" });
-                respond(request, 400, JSON, err.to_string());
+                respond(request, 400, JSON, json_err("missing required parameter 'q'"));
                 return;
             }
-            let (results, answer, error) = run_search(&q);
-            let mut obj = serde_json::Map::new();
-            obj.insert("query".into(), serde_json::json!(q));
-            obj.insert("count".into(), serde_json::json!(results.len()));
-            obj.insert(
-                "results".into(),
-                serde_json::to_value(&results).unwrap_or_default(),
-            );
-            obj.insert(
-                "answer".into(),
-                answer
-                    .as_ref()
-                    .map(|(text, provider)| {
-                        serde_json::json!({ "text": text, "provider": provider })
-                    })
-                    .unwrap_or(serde_json::Value::Null),
-            );
-            if let Some(e) = &error {
-                obj.insert("error".into(), serde_json::json!(e));
+            let engine = match param_usize(&params, "limit") {
+                0 => NeelSearchEngine::new(),
+                n => NeelSearchEngine::new().with_limit(n),
+            };
+            let deep = param_usize(&params, "deep").min(10);
+            let outcome = if deep > 0 {
+                engine.ask_deep(&q, deep)
+            } else {
+                engine.ask(&q)
+            };
+            match outcome {
+                Ok(resp) => {
+                    respond(request, 200, JSON, serde_json::to_string(&resp).unwrap())
+                }
+                Err(e) => respond(request, 502, JSON, json_err(&e)),
             }
-            respond(request, 200, JSON, serde_json::Value::Object(obj).to_string());
         }
         "/page" => {
             let target = params.get("url").cloned().unwrap_or_default();
             if target.is_empty() {
-                let err = serde_json::json!({ "error": "missing required parameter 'url'" });
-                respond(request, 400, JSON, err.to_string());
+                respond(request, 400, JSON, json_err("missing required parameter 'url'"));
                 return;
             }
             match NeelSearchEngine::new().page(&target) {
@@ -187,13 +304,26 @@ fn handle(request: tiny_http::Request) {
     }
 }
 
+fn param_usize(params: &HashMap<String, String>, key: &str) -> usize {
+    params
+        .get(key)
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(0)
+}
+
 fn json_err(msg: &str) -> String {
     serde_json::json!({ "error": msg }).to_string()
 }
 
 /// Returns (results, optional AI answer + provider label, optional error).
-fn run_search(q: &str) -> (Vec<SearchResult>, Option<(String, String)>, Option<String>) {
-    match NeelSearchEngine::new().ask(q) {
+fn run_search(q: &str, deep: usize) -> (Vec<SearchResult>, Option<(String, String)>, Option<String>) {
+    let engine = NeelSearchEngine::new();
+    let res = if deep > 0 {
+        engine.ask_deep(q, deep)
+    } else {
+        engine.ask(q)
+    };
+    match res {
         Ok(resp) => (resp.results, resp.answer.map(|a| (a.text, a.provider)), None),
         Err(e) => (Vec::new(), None, Some(e)),
     }

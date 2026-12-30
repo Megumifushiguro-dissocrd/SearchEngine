@@ -29,7 +29,17 @@ fn get_openai_key() -> Option<String> {
 
 /// Returns `Some((answer_text, provider_label))` when an AI key is set.
 pub fn summarize(question: &str, results: &[SearchResult]) -> Option<(String, String)> {
-    let prompt = build_prompt(question, results);
+    summarize_with_context(question, results, "")
+}
+
+/// Like [`summarize`], but also includes extra live-fetched context
+/// (full page excerpts from deep-fetch mode).
+pub fn summarize_with_context(
+    question: &str,
+    results: &[SearchResult],
+    extra_context: &str,
+) -> Option<(String, String)> {
+    let prompt = build_prompt(question, results, extra_context);
     if let Some(key) = get_gemini_key() {
         if let Some(out) = gemini_summarize(&key, &prompt) {
             return Some(out);
@@ -43,7 +53,7 @@ pub fn summarize(question: &str, results: &[SearchResult]) -> Option<(String, St
     None
 }
 
-fn build_prompt(question: &str, results: &[SearchResult]) -> String {
+fn build_prompt(question: &str, results: &[SearchResult], extra_context: &str) -> String {
     let mut context = String::new();
     for (i, r) in results.iter().take(MAX_CONTEXT_RESULTS).enumerate() {
         let snippet: String = r.snippet.chars().take(MAX_SNIPPET_CHARS).collect();
@@ -55,12 +65,17 @@ fn build_prompt(question: &str, results: &[SearchResult]) -> String {
             snippet
         ));
     }
+    let extra = if extra_context.is_empty() {
+        String::new()
+    } else {
+        format!("\nFull page excerpts (fetched live):\n{extra_context}")
+    };
     format!(
         "You are the answer generator behind a search engine. Answer the user's \
          question directly and concisely (2-6 sentences) using ONLY the web search \
          results below. Cite sources inline like [1], [2] matching the result \
          numbers. If the results do not contain the answer, say so briefly.\n\n\
-         Question: {question}\n\nWeb search results:\n{context}"
+         Question: {question}\n\nWeb search results:\n{context}{extra}"
     )
 }
 

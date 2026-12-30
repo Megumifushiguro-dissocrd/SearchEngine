@@ -49,3 +49,16 @@ User directives: use DuckDuckGo **Lite** (not html.duckduckgo.com — breaks on 
 - [phone] Built release binary, tested: parallel search (lite+bing merge), `MAX_RESULTS` opt-in cap, page fetcher, Python import.
 - [repo] Created fresh public repo **`Megumifushiguro-dissocrd/SearchEngine`** and pushed. Old `search-engine` repo left as-is, untouched.
 - [phone] Restarted server: http://127.0.0.1:8080
+
+## Session 3 — "add more things" (2026-12-30, ~05:10–05:40)
+
+- [phone] Probed extra engines: Ecosia (blocked), Brave (captcha), Yahoo (empty), Startpage (challenge) → all rejected. DDG Lite + Bing RSS remain the web engines.
+- [phone] Verified JSON APIs: Wikipedia search API ✅, DuckDuckGo instant answer ✅, DuckDuckGo autocomplete ✅.
+- [phone] `src/search.rs`: added **Wikipedia** as 3rd parallel engine; added `instant_answer()` and `suggest()`; added one-retry fetch; rewrote Bing RSS parser (unit test caught `<link>` void-element bug in HTML parsing).
+- [phone] `src/lib.rs`: added in-memory **cache** (`CACHE_TTL`, default 300s, 0=off, 512-entry prune), `ask_deep()` (parallel full-page fetch of top N results → AI context), instant answers in the response.
+- [phone] `src/ai.rs`: `summarize_with_context()` for deep-mode page excerpts.
+- [phone] `src/main.rs`: CORS + OPTIONS, `/health`, `/stats`, `/suggest`, `/api/search?deep=N&limit=N`, CLI `--help` / `--version` / `--deep N`.
+- [phone] Added 8 unit tests (DDG Lite, Bing RSS, Wikipedia, redirect decode, HTML stripping, percent roundtrip, escaping, whitespace). `cargo test --release` → 8 passed + 1 doc test. ✅
+- [phone] Live test: "python programming language" → **17 merged results** (10 DDG Lite + 3 Bing RSS + 4 Wikipedia) + instant answer. ✅
+- [phone] Rebuilt release (1m19s), killed old server, restarted new binary.
+- [repo] Updated README.md + RULES.md + this log; committed and pushed to `SearchEngine`.

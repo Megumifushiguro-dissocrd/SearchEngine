@@ -10,11 +10,15 @@ No API keys needed for searching. No browser. No rate limits. No fetch limits.
 
 ## Features
 
-- 🔎 **Dual-engine scraping** — DuckDuckGo Lite (primary) + Bing RSS, queried in parallel and merged/deduped
+- 🔎 **Multi-source scraping** — DuckDuckGo Lite (primary) + Bing RSS + Wikipedia API, queried in parallel and merged/deduped
+- ✨ **Enrichment** — DuckDuckGo instant answers (`instant` field) + autocomplete suggestions (`/suggest`)
 - ♾️ **No limits** — unlimited results per query, unlimited page fetching
 - 📄 **Page fetcher** — `GET /page?url=...` returns the full readable text of any page (scripts/styles stripped)
-- ✨ **AI answers** — optional cited summaries via Google Gemini or any OpenAI-compatible API
-- 🧩 **Everything interfaces** — web UI, JSON API, CLI, Rust library, Python wrapper
+- 🕳️ **Deep mode** — `?deep=N` / `--deep N` fetches the top N result pages and feeds excerpts to the AI
+- ⚡ **In-memory cache** — repeat queries answered instantly (`CACHE_TTL`, default 300s)
+- 🤖 **AI answers** — optional cited summaries via Google Gemini or any OpenAI-compatible API
+- 🧩 **Everything interfaces** — web UI, JSON API (CORS-open), CLI, Rust library, Python wrapper
+- 🧪 **Unit tests** — `cargo test` covers every parser
 - 🪶 **Tiny stack** — `tiny_http` + `ureq` + `scraper`, single static binary, no database
 
 ## Quick start
@@ -32,6 +36,8 @@ cargo build --release
 |---|---|---|
 | `PORT` | Port to listen on (binds 127.0.0.1 only) | `8080` |
 | `MAX_RESULTS` | Optional cap on results per query (`max_scraper` is unlimited without it) | unlimited |
+| `CACHE_TTL` | Seconds to cache repeated queries (`0` disables cache) | `300` |
+| `DEEP_PAGE_CHARS` | Chars of each page included in deep-mode AI context | `4000` |
 | `GEMINI_API_KEY` | Enable Gemini answers | — |
 | `GEMINI_MODEL` | Gemini model name | `gemini-2.0-flash` |
 | `OPENAI_API_KEY` | Enable OpenAI-compatible answers | — |
@@ -46,9 +52,14 @@ without the AI answer box.
 | Route | Description |
 |---|---|
 | `GET /` | Search page |
-| `GET /search?q=...` | HTML results + AI answer |
-| `GET /api/search?q=...` | JSON results + AI answer |
+| `GET /search?q=...` | HTML results + AI answer (supports `&deep=N`) |
+| `GET /api/search?q=...` | JSON results + AI answer + instant answer (supports `&deep=N&limit=N`) |
 | `GET /page?url=...` | JSON `{url, title, text}` — full readable text of any page |
+| `GET /suggest?q=...` | JSON autocomplete suggestions |
+| `GET /health` | `{status, version, ai_enabled}` |
+| `GET /stats` | `{uptime_seconds, requests, searches, cache_hits, ...}` |
+
+All API responses are CORS-open (`Access-Control-Allow-Origin: *`) for easy browser/app use.
 
 ## Use it from your AI/LLM
 
@@ -75,14 +86,17 @@ agents should follow. Users may pair it with their own AI keys
 
 ## How it works
 
-1. `src/search.rs` queries `lite.duckduckgo.com/lite/` and
-   `bing.com/search?format=rss` **in parallel threads**, parses titles/links/
-   snippets with `scraper`, merges and dedupes — unlimited results.
-2. `src/search.rs` also implements the page fetcher: raw HTML → readable text.
-3. `src/ai.rs` packs the top results into a prompt and asks Gemini (or an
-   OpenAI-compatible endpoint) for a concise, cited answer.
-4. `src/lib.rs` exposes everything as `NeelSearchEngine` (Rust lib),
-   `neelsearch.py` wraps it for Python, `src/main.rs` wires the CLI + server.
+1. `src/search.rs` queries `lite.duckduckgo.com/lite/`,
+   `bing.com/search?format=rss` and `en.wikipedia.org/w/api.php` **in parallel
+   threads**, parses titles/links/snippets, merges and dedupes — unlimited results.
+2. It also implements the page fetcher (raw HTML → readable text), the
+   DuckDuckGo instant-answer lookup and autocomplete suggestions.
+3. `src/ai.rs` packs the top results (plus deep-mode page excerpts) into a
+   prompt and asks Gemini (or an OpenAI-compatible endpoint) for a cited answer.
+4. `src/lib.rs` exposes everything as `NeelSearchEngine` with an in-memory
+   TTL cache, `neelsearch.py` wraps it for Python, `src/main.rs` wires the
+   CLI + server (HTML UI, JSON API, CORS, `/suggest`, `/stats`, `/health`).
+   `cargo test` covers every parser.
 
 ## Disclaimer
 
