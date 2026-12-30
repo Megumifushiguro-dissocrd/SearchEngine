@@ -428,3 +428,64 @@ User request: "Bro add a tutorial.md And add some examples".
   native MultiShard rejects `Insecure_tls=true`, sysfs core offlining may be
   permission-denied and is reported in `degraded_reasons`, upstream provider
   rate limits reported per provider). No new runtime dependencies.
+
+## Session 9 — Python packaging for `pip install NeelSearchEngine` (2026-12-30, ~09:25–09:40)
+
+User request: "how can we add pip install NeelSearchEngine".
+
+- [repo] Added PEP 517/621 packaging:
+  - `pyproject.toml` distribution `NeelSearchEngine` 0.2.2, `requires-python >=3.10`,
+    modules `neelsearch`, `SearchEngine`, `MultiShard`, `neel_afk`, package
+    `neel_search_bin`, console scripts `neel-search` / `neel-multishard` /
+    `neel-afk`, project URLs and README metadata.
+  - `setup.py` custom `build_py` + `bdist_wheel`: runs
+    `cargo build --release --locked` during wheel/source builds and bundles
+    `neel-search` + `neel-multishard` (mode 755) inside the wheel at
+    `neel_search_bin/`; non-pure platform wheel tagged
+    `py3-none-manylinux_2_34_aarch64` on this phone (override via
+    `NEEL_WHEEL_PLAT`); `NEEL_SKIP_RUST_BUILD=1` reuses existing target.
+  - `MANIFEST.in` includes Cargo.toml/Cargo.lock, all Rust `src/`, Python
+    modules, docs, config, examples and scripts in sdist; `.gitignore` adds
+    `build/`, `dist/`, `*.egg-info/`.
+  - New `neel_search_bin/__init__.py` locates bundled binaries and handles
+    executable bits (falls back to a private executable cache copy if needed).
+  - `neelsearch.py`: `_find_binary` checks `NEEL_SEARCH_BIN`, bundled package,
+    repo target/release/debug, then PATH; added `cli()` console entry point that
+    execs native `neel-search`; kept `_find_local` alias.
+  - `MultiShard.py`: `_find_binary` checks `NEEL_MULTISHARD_BIN`, bundled
+    package, repo target/release/debug, then PATH; added `cli()` console entry
+    point; default config now resolves via `neel_afk.default_config_path()`.
+  - `neel_afk.py`: added `default_config_path()` (env → adjacent file → cwd)
+    and wired `build_parser`, `SearchEngine.SearchAfk`, `MultiShard` to it so
+    installed wheels work from any cwd.
+- [repo] Added `PUBLISHING.md` (local install, wheel/sdist build, PyPI token +
+  twine upload steps, platform-wheel notes, troubleshooting) and
+  `scripts/build_package.sh`; updated `README.md`, `TUTORIAL.md`, `SETUP.md`,
+  `RULES.md` with pip install instructions and honest PyPI status.
+- [phone] Built artifacts in `dist/` (gitignored):
+  - `NeelSearchEngine-0.2.2-py3-none-manylinux_2_34_aarch64.whl` (2.8 MB,
+    includes both Rust binaries at mode 755)
+  - `NeelSearchEngine-0.2.2.tar.gz` (104 KB, includes Cargo.lock/src/PUBLISHING)
+- [phone] Verification:
+  - `cargo test --quiet`: 29 unit + 1 doc test passed; `python3 -m unittest
+    test_neel_afk test_multishard`: 29 tests OK.
+  - Fresh venv installed local wheel: `import neelsearch/SearchEngine/
+    MultiShard/neel_afk` OK; bundled binary paths found; `neel-search` and
+    `neel-multishard --version` → 0.2.2; `neel-afk --init-config` wrote config.
+  - `neel-search search "python programming language" --limit 2` and
+    `NeelSearchEngine().search(...)` from venv returned real results (15/22,
+    providers bing-rss/duckduckgo-lite/wikipedia ok, no error).
+  - Fresh venv `pip install .` (with build isolation) rebuilt wheel on phone
+    and installed; commands/bundled binaries OK.
+  - Installed `MultiShard` and `SearchAfk` from venv against temporary local
+    engine at 127.0.0.1:8080: search 2 on `alpha`, merge 2 queries → 4 unique
+    results across `alpha`/`beta`, errors [].
+  - Venv `neel-search` console script with `PORT=8091` served `/health`
+    `{"ai_enabled":false,"status":"ok","version":"0.2.2"}`.
+- [phone] PyPI status: `GET https://pypi.org/pypi/NeelSearchEngine/json` → 404;
+  no `~/.pypirc`, no `TWINE_*`/`PYPI` token env, `twine` not installed. Package
+  is built and ready in `dist/` but **not uploaded**; `pip install
+  NeelSearchEngine` requires user's PyPI token/account (`twine upload dist/*`)
+  or installing local wheel/`pip install .` now. Wheel built here is
+  aarch64/glibc≥2.34 only; other platforms need their own wheel build or sdist
+  with Cargo.

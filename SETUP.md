@@ -9,7 +9,24 @@ Looking for a single phone walkthrough plus copy-paste examples? Start with
 
 ---
 
-## 1. Build and start NeelSearchEngine
+## 1. Install (pip or Cargo) and start NeelSearchEngine
+
+### Option A — pip install (recommended for Python users)
+
+```bash
+# From a checkout (builds Rust binaries into the wheel; needs Cargo):
+python3 -m pip install .
+# Once published to PyPI:
+# pip install NeelSearchEngine
+neel-search --version
+neel-multishard --version
+```
+
+Prebuilt wheels bundle `neel-search` and `neel-multishard`; source installs
+need Rust/Cargo. See [PUBLISHING.md](PUBLISHING.md) for local wheel builds and
+PyPI publishing.
+
+### Option B — Cargo build from the repository
 
 ```bash
 cd /path/to/SearchEngine

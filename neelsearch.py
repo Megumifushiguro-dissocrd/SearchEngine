@@ -30,6 +30,7 @@ skips unavailable providers honestly and never invents results.
 """
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -39,21 +40,40 @@ class NeelSearchEngine:
     """Scraper-powered search engine for humans and AI agents."""
 
     def __init__(self, binary: str | None = None, timeout: int = 90):
-        self.binary = binary or shutil.which("neel-search") or self._find_local()
+        self.binary = binary or self._find_binary()
         self.timeout = timeout
 
     @staticmethod
-    def _find_local() -> str:
+    def _find_binary() -> str:
+        env = os.environ.get("NEEL_SEARCH_BIN", "").strip()
+        if env:
+            return env
+        try:
+            from neel_search_bin import binary_path
+
+            bundled = binary_path("neel-search")
+            if bundled is not None:
+                return str(bundled)
+        except Exception:
+            pass
         here = Path(__file__).resolve().parent
         for cand in (
+            here / "neel_search_bin" / "neel-search",
             here / "target" / "release" / "neel-search",
             here / "target" / "debug" / "neel-search",
         ):
             if cand.exists():
                 return str(cand)
+        found = shutil.which("neel-search")
+        if found:
+            return found
         raise FileNotFoundError(
-            "neel-search binary not found — run `cargo build --release` first"
+            "neel-search binary not found — run `cargo build --release` "
+            "or reinstall the NeelSearchEngine package"
         )
+
+    # Backwards-compatible alias for older callers/tests.
+    _find_local = _find_binary
 
     def search(self, query: str, deep: int = 0) -> dict:
         """Return {"query", "count", "results", "providers", "answer", "instant"}."""
@@ -76,6 +96,17 @@ class NeelSearchEngine:
         if proc.returncode != 0:
             raise RuntimeError(proc.stderr.strip() or f"{mode} failed")
         return json.loads(proc.stdout)
+
+
+def cli(argv: list[str] | None = None) -> int:
+    """Console entry point: exec the native Rust neel-search binary."""
+    import sys
+
+    binary = NeelSearchEngine._find_binary()
+    args = list(sys.argv[1:] if argv is None else argv)
+    if os.name != "nt":
+        os.execv(binary, [binary, *args])
+    return subprocess.call([binary, *args])
 
 
 if __name__ == "__main__":

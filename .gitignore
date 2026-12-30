@@ -3,3 +3,6 @@
 __pycache__/
 *.pyc
 afk_out/
+build/
+dist/
+*.egg-info/

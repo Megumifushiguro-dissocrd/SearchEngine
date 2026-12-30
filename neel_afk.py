@@ -53,6 +53,21 @@ from typing import Any, Iterable
 
 SCHEMA_VERSION = 1
 DEFAULT_CONFIG_NAME = "afk_config.json"
+
+
+def default_config_path() -> pathlib.Path:
+    """Resolve the default afk_config.json path for source or installed use.
+
+    Order: NEEL_AFK_CONFIG env var, repo/package-adjacent file if present,
+    then afk_config.json in the current working directory.
+    """
+    env = os.environ.get("NEEL_AFK_CONFIG", "").strip()
+    if env:
+        return pathlib.Path(env).expanduser().resolve()
+    beside = pathlib.Path(__file__).resolve().with_name(DEFAULT_CONFIG_NAME)
+    if beside.exists():
+        return beside
+    return (pathlib.Path.cwd() / DEFAULT_CONFIG_NAME).resolve()
 LOG = logging.getLogger("neel_afk")
 
 DEFAULT_RULES: list[dict[str, str]] = [
@@ -2156,9 +2171,7 @@ def setup_logging(level: str) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    default_cfg = os.environ.get(
-        "NEEL_AFK_CONFIG", str(pathlib.Path(__file__).resolve().with_name(DEFAULT_CONFIG_NAME))
-    )
+    default_cfg = str(default_config_path())
     p = argparse.ArgumentParser(
         description=(
             "NeelSearchEngine AFK/core-policy daemon: idle detection, best-core pinning, "

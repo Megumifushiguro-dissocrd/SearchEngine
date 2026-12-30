@@ -39,6 +39,26 @@ New to the project? Follow the complete phone/on-device walkthrough in
 **[examples/](examples/README.md)** (`search_basic.py`, `sharded_afk.py`,
 `native_multishard.sh`, sample configs).
 
+## Install with pip
+
+```bash
+# From this checkout (builds the Rust binaries into the wheel; needs Cargo):
+python3 -m pip install .
+
+# Or install a prebuilt local wheel:
+python3 -m pip install dist/*.whl
+
+# Once published to PyPI:
+pip install NeelSearchEngine
+```
+
+The package name is **`NeelSearchEngine`**; the Python import stays
+`from neelsearch import NeelSearchEngine`. Installing it also adds the
+`neel-search`, `neel-multishard`, and `neel-afk` commands. The wheel bundles
+both Rust binaries, so prebuilt wheels need no Rust toolchain. See
+[PUBLISHING.md](PUBLISHING.md) for build/publish instructions and the current
+PyPI status.
+
 ## Quick start
 
 ```bash
@@ -198,7 +218,8 @@ python3 -m unittest -v test_neel_afk test_multishard
 
 Full config, rules, outputs and LLM hook details: [AFK.md](AFK.md). Step-by-step
 on-device setup including local LLM instructions: [SETUP.md](SETUP.md). Complete
-phone tutorial with examples: [TUTORIAL.md](TUTORIAL.md).
+phone tutorial with examples: [TUTORIAL.md](TUTORIAL.md). PyPI/wheel build and
+publishing guide: [PUBLISHING.md](PUBLISHING.md).
 
 ## How it works
 

@@ -51,7 +51,8 @@ forbidden: >
 
 | Interface | Command |
 |---|---|
-| CLI (any agent with a shell) | `./target/release/neel-search search "your query"` |
+| Install (pip) | `python3 -m pip install .` (checkout) or `pip install NeelSearchEngine` (after PyPI publish; wheel bundles Rust binaries) |
+| CLI (any agent with a shell) | `./target/release/neel-search search "your query"` or `neel-search search "your query"` after pip install |
 | CLI page fetch | `./target/release/neel-search page "https://..."` |
 | Python (`import NeelSearchEngine`) | `from neelsearch import NeelSearchEngine; NeelSearchEngine().search("query")` |
 | Python AFK/sharded (`SearchAfk`) | `from SearchEngine import SearchAfk; SearchAfk("afk_config.json").search("query")` |

@@ -61,8 +61,7 @@ class SearchAfk(_afk.AfkController):
         if isinstance(config, AfkConfig):
             return config
         if config is None:
-            default_path = pathlib.Path(__file__).resolve().with_name(_afk.DEFAULT_CONFIG_NAME)
-            return load_config(default_path)
+            return load_config(_afk.default_config_path())
         if isinstance(config, (str, pathlib.Path)):
             return load_config(pathlib.Path(config).expanduser().resolve())
         if isinstance(config, dict):

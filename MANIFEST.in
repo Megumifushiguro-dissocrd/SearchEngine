@@ -1,0 +1,22 @@
+include Cargo.toml
+include Cargo.lock
+include README.md
+include TUTORIAL.md
+include SETUP.md
+include AFK.md
+include RULES.md
+include PUBLISHING.md
+include afk_config.json
+include example_ondevice_llm.py
+include neelsearch.py
+include MultiShard.py
+include SearchEngine.py
+include neel_afk.py
+include neel_search_bin/__init__.py
+recursive-include src *.rs
+recursive-include examples *
+recursive-include scripts *.sh
+prune target
+prune build
+prune dist
+global-exclude __pycache__ *.pyc *.pyo *.egg-info

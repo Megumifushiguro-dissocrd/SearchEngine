@@ -38,8 +38,17 @@ def _find_binary() -> str:
     env = os.environ.get("NEEL_MULTISHARD_BIN", "").strip()
     if env:
         return env
+    try:
+        from neel_search_bin import binary_path
+
+        bundled = binary_path("neel-multishard")
+        if bundled is not None:
+            return str(bundled)
+    except Exception:
+        pass
     here = pathlib.Path(__file__).resolve().parent
     for cand in (
+        here / "neel_search_bin" / "neel-multishard",
         here / "target" / "release" / "neel-multishard",
         here / "target" / "debug" / "neel-multishard",
     ):
@@ -49,8 +58,20 @@ def _find_binary() -> str:
     if found:
         return found
     raise FileNotFoundError(
-        "neel-multishard binary not found — run `cargo build --release` first"
+        "neel-multishard binary not found — run `cargo build --release` "
+        "or reinstall the NeelSearchEngine package"
     )
+
+
+def cli(argv: list[str] | None = None) -> int:
+    """Console entry point: run the native Rust neel-multishard binary."""
+    import sys
+
+    binary = _find_binary()
+    args = list(sys.argv[1:] if argv is None else argv)
+    if os.name != "nt":
+        os.execv(binary, [binary, *args])
+    return subprocess.call([binary, *args])
 
 
 def _normalize_key(key: str) -> str:
@@ -157,11 +178,7 @@ class MultiShard:
 
     def _resolve_config(self, config: Any) -> str:
         if config is None:
-            default = (
-                os.environ.get("NEEL_AFK_CONFIG")
-                or str(pathlib.Path(__file__).resolve().with_name(DEFAULT_CONFIG_NAME))
-            )
-            return str(pathlib.Path(default).expanduser().resolve())
+            return str(_core.default_config_path())
         if isinstance(config, (str, pathlib.Path)):
             return str(pathlib.Path(config).expanduser().resolve())
         if isinstance(config, _core.AfkConfig):
@@ -318,7 +335,4 @@ class MultiShard:
 
 if __name__ == "__main__":
     # Delegate CLI usage: `python3 MultiShard.py ...` (prefer the native binary).
-    import sys
-
-    binary = _find_binary()
-    raise SystemExit(subprocess.call([binary] + sys.argv[1:]))
+    raise SystemExit(cli())

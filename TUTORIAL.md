@@ -49,7 +49,7 @@ You need:
 
 - `git`
 - Rust / Cargo (`rustc`, `cargo`)
-- Python 3 (stdlib only; no `pip install` needed)
+- Python 3 with `pip` (runtime modules are stdlib-only; `pip install .` also needs setuptools/wheel and Rust/Cargo; prebuilt wheels bundle the Rust binaries)
 - `curl` (for quick checks)
 
 Check:
@@ -70,7 +70,34 @@ Add that line to your `~/.bashrc` if you want it permanent.
 
 ---
 
-## 3. Get the code and build
+## 3. Get the code, build, or pip install
+
+### Install with pip (no manual Cargo step for prebuilt wheels)
+
+From a checkout on the phone, this builds the Rust binaries during wheel
+creation and installs the package + commands (`neel-search`,
+`neel-multishard`, `neel-afk`):
+
+```bash
+cd /root/projects/search-engine
+export PATH="$HOME/.cargo/bin:$PATH"
+python3 -m pip install .
+# Later, after publishing to PyPI:
+# pip install NeelSearchEngine
+```
+
+Or build and install a local wheel:
+
+```bash
+bash scripts/build_package.sh
+python3 -m pip install --force-reinstall dist/*.whl
+```
+
+The installed wheel contains both native binaries, so Rust/Cargo is only
+needed when installing from source or building a wheel. The local phone wheel
+is `manylinux_2_34_aarch64`; build on other platforms for other architectures.
+See [PUBLISHING.md](PUBLISHING.md) for uploading to PyPI (not published yet —
+requires a PyPI token/account).
 
 ### First time (clone)
 
@@ -479,7 +506,8 @@ examples/native_multishard.sh --status
 
 | Problem | Fix |
 |---|---|
-| `cargo: command not found` | `export PATH="$HOME/.cargo/bin:$PATH"` |
+| `cargo: command not found` | `export PATH="$HOME/.cargo/bin:$PATH"` (only needed for source installs/builds; prebuilt wheels bundle Rust binaries) |
+| `NeelSearchEngine` not found by pip | Not on PyPI yet: use `pip install .` from the checkout or install `dist/*.whl`; see [PUBLISHING.md](PUBLISHING.md) |
 | `neel-multishard binary not found` | Run `cargo build --release`; or set `NEEL_MULTISHARD_BIN=/path/to/neel-multishard` |
 | `neel-search binary not found` | Run `cargo build --release` |
 | Port 8080 busy | Start server with `PORT=8090 ./target/release/neel-search` and set `Url` to `http://127.0.0.1:8090` |
@@ -499,6 +527,11 @@ examples/native_multishard.sh --status
 ## 12. Command cheat sheet
 
 ```bash
+# install / package
+python3 -m pip install .
+# or: pip install NeelSearchEngine   (after PyPI upload)
+bash scripts/build_package.sh
+
 # build
 cargo build --release
 
