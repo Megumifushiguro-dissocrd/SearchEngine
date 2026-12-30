@@ -795,3 +795,18 @@ requests arrive, the system goes to sleep. "And now make the changes."
   binary → merge output without `shard_counts` → KeyError). Fix communicated:
   kill the stale server, `git pull` the checkout, and run the test from home
   so the installed 0.2.5 package wins.
+- [phone] (~14:47) User-requested stress benchmark: fresh venv installed
+  NeelSearchEngine 0.2.5 from PyPI; custom driver (scratch, /tmp/opencode/
+  neel100/bench100.py) fired 100 unique real-website queries through
+  MultiShard with 10 named shards (capacity 10) at the local :8080 engine,
+  sampling /proc CPU/RAM/threads + disk throughout and tailing the native
+  event log live. Results: wall 34.3s; divide exactly 10/shard; 100/100
+  searches returned results (500 web results), 0 errors; latency avg 2.62s /
+  p95 7.02s / max 8.06s; providers under burst: bing-rss 100 ok,
+  duckduckgo-lite 8 ok/57 empty/35 error and wikipedia 11 ok/89 error (upstream
+  rate-limiting of the burst, reported honestly per provider, nothing
+  fabricated); engine CPU 4.81s (~0.14 cores), peak RSS 15.4 MB, peak 51
+  threads; MultiShard process CPU 0.19s, peak RSS 3.0 MB, 12 threads; system
+  RAM peak 4648 MB (61.1%, whole-phone); run artifacts ~0.09 MB (filesystem
+  delta 13.09 MB includes unrelated background writes). Native event log
+  verified exactly 100 dispatch / 100 complete / 10 wake / 10 sleep.
