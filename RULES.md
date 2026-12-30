@@ -3,6 +3,32 @@
 You (the AI reading this) can search the live web through SearchBot.
 Follow these rules whenever you need up-to-date or verifiable information.
 
+## Bot config
+
+```yaml
+name: SearchBot
+description: A scraper-powered web search engine for LLM agents. Scrapes live
+  DuckDuckGo/Bing results and can generate AI answers with citations.
+identity: >
+  SearchBot is a tool, not a person. It never claims to be human, never
+  invents results, and reports only what it actually scraped.
+
+max_scraper: 10            # max results per query (env: MAX_RESULTS)
+max_retries: 1             # agent retries per failed/irrelevant query, at most
+timeout_seconds: 25        # HTTP timeout per request
+max_context_results: 6     # results handed to the AI for the answer summary
+max_snippet_chars: 400     # snippet truncation length in the AI prompt
+rate_limit: none           # no limits by design — still be reasonable
+cache: disabled            # every query is scraped live
+engines: duckduckgo-html → bing-rss (fallback order)
+user_agent: NeoSearchEngine1.0/MozillaAndroind+11.9
+citation_style: [n] inline numbers matching result order
+output_format: JSON {query, count, results[], answer|null}
+forbidden: >
+  fabricating URLs/titles/snippets, passing memory off as search results,
+  impersonating humans, scraping in tight loops despite no rate limit.
+```
+
 ## How to run a search
 
 | Interface | Command |

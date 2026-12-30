@@ -46,7 +46,13 @@ impl Default for SearchBot {
 
 impl SearchBot {
     pub fn new() -> Self {
-        Self { limit: 10 }
+        // max_scraper from RULES.md — override with MAX_RESULTS env var.
+        let limit = std::env::var("MAX_RESULTS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(10);
+        Self { limit }
     }
 
     /// Cap how many scraped results are returned per query.

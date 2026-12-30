@@ -25,6 +25,7 @@ cargo run --release
 | Variable | Purpose | Default |
 |---|---|---|
 | `PORT` | Port to listen on (binds 127.0.0.1 only) | `8080` |
+| `MAX_RESULTS` | `max_scraper` — results returned per query | `10` |
 | `GEMINI_API_KEY` | Enable Gemini answers | — |
 | `GEMINI_MODEL` | Gemini model name | `gemini-2.0-flash` |
 | `OPENAI_API_KEY` | Enable OpenAI-compatible answers | — |
