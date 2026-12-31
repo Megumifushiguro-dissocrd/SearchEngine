@@ -27,6 +27,7 @@ Then try the examples from another terminal in the repo directory:
 | [`configs/minimal.json`](configs/minimal.json) | minimal AFK + MultiShard config | copy to `afk_config.json` or pass with `--config` |
 | [`configs/ondevice_llm.json`](configs/ondevice_llm.json) | local Ollama-compatible `Llm` config | copy and edit `Llm.Model`/`Llm.Url` |
 | [`../example_ondevice_llm.py`](../example_ondevice_llm.py) | local LLM script matching `afk_config.json` | `python3 example_ondevice_llm.py --config afk_config.json --query "python programming language" --limit 5` |
+| [`full_demo.py`](full_demo.py) | ALL-IN-ONE: NeelSearchEngine + MultiShard divide (plan + batch) + KittenBridge with a LOCAL MOCK LLM and FAKE key (no real API calls) | `python3 examples/full_demo.py` (engine server running) |
 
 Notes:
 
