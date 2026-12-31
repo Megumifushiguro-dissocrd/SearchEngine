@@ -6,6 +6,7 @@ include SETUP.md
 include AFK.md
 include RULES.md
 include PUBLISHING.md
+include ARCHITECTURE.md
 include download.md
 include afk_config.json
 include example_ondevice_llm.py
