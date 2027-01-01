@@ -3,7 +3,8 @@
 > **State of the engine at tag `v0.2.9`** (released 2027-01-01, live on
 > PyPI, verified with a fresh-venv install + live search). Sections 1–12
 > mirror **before.md** one-for-one; **§13 is the detailed difference log —
-> every single difference, item by item (D1–D40)**.
+> every single difference, item by item (D1–D40)**. Visual at-a-glance
+> version (scorecard + tables + pipeline diagrams): **table.md**.
 
 ---
 
