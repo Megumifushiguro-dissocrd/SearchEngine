@@ -1234,3 +1234,12 @@ nothing padded (honest count below).
 ### Release
 - 0.2.9 bump + tag in the next commit; ships the unreleased dark-blue
   theme (`273a325`) + Session 18 audit fixes (`b0d01d7`) with it.
+
+### 0.2.9 release verified (Session 20, continued)
+- CI run 53177103589: all jobs green (test → x86_64/aarch64 wheels + sdist →
+  trusted publishing). PyPI JSON shows latest=0.2.9 (~40s propagation).
+- Fresh-venv smoke: `pip install --no-cache-dir NeelSearchEngine` → 0.2.9;
+  `.schema()` = 9 schemas incl. watch-report; `.stats()` has disk_hits /
+  flight_coalesced / providers / breakers; `.doctor()` honest text;
+  `.history()` / `.clear_cache()` ok; LIVE search via the bundled binary:
+  15 results, bing-rss/duckduckgo-lite/wikipedia all `ok`.
