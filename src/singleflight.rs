@@ -110,7 +110,10 @@ mod tests {
             handles.push(std::thread::spawn(move || {
                 sf.run("shared-key", || {
                     calls.fetch_add(1, Ordering::SeqCst);
-                    std::thread::sleep(Duration::from_millis(200));
+                    // 600ms: the flight window must comfortably outlast
+                    // thread-spawn skew on loaded CI runners, or a late
+                    // starter would open a SECOND (legitimate) flight.
+                    std::thread::sleep(Duration::from_millis(600));
                     Ok(42)
                 })
             }));
@@ -140,7 +143,8 @@ mod tests {
             handles.push(std::thread::spawn(move || {
                 sf.run("k", || {
                     calls.fetch_add(1, Ordering::SeqCst);
-                    std::thread::sleep(Duration::from_millis(100));
+                    // 600ms: outlast thread-spawn skew (see the test above).
+                    std::thread::sleep(Duration::from_millis(600));
                     Err("providers all failed".to_string())
                 })
             }));
