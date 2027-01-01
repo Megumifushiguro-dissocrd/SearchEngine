@@ -7,33 +7,34 @@ use neel_search::util::escape_html;
 
 const CSS: &str = r#"
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#0e1015;color:#e8e9ed;min-height:100vh}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:linear-gradient(180deg,#000000 0%,#02060f 35%,#071230 70%,#0b1d4a 100%);background-attachment:fixed;color:#e8eaf2;min-height:100vh}
 .wrap{max-width:760px;margin:0 auto;padding:24px 16px}
 .hero{text-align:center;padding-top:16vh}
-h1.logo{font-size:32px;background:linear-gradient(90deg,#8f7bff,#4cc3ff);-webkit-background-clip:text;background-clip:text;color:transparent}
-.tag{color:#9aa0ae;margin:10px 0 28px}
+h1.logo{font-size:32px;background:linear-gradient(90deg,#4f8dff,#8cc6ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.tag{color:#93a0b8;margin:10px 0 28px}
 form.search{display:flex;gap:8px}
-input[type=text]{flex:1;padding:14px 16px;border-radius:12px;border:1px solid #2a2f3d;background:#171a22;color:#fff;font-size:16px;outline:none}
-input[type=text]:focus{border-color:#7c5cff}
-button{padding:14px 22px;border-radius:12px;border:none;background:linear-gradient(90deg,#7c5cff,#4cc3ff);color:#fff;font-size:16px;font-weight:600;cursor:pointer}
+input[type=text]{flex:1;padding:14px 16px;border-radius:12px;border:1px solid #1e2c4d;background:#0a1226;color:#fff;font-size:16px;outline:none}
+input[type=text]:focus{border-color:#3b82f6;box-shadow:0 0 0 3px rgba(59,130,246,.15)}
+button{padding:14px 22px;border-radius:12px;border:none;background:linear-gradient(90deg,#1d4ed8,#3b82f6);color:#fff;font-size:16px;font-weight:600;cursor:pointer}
+button:hover{background:linear-gradient(90deg,#2563eb,#60a5fa)}
 .bar{display:flex;gap:8px;margin-bottom:22px;align-items:center}
 .bar input[type=text]{padding:10px 14px;font-size:15px}
 .bar button{padding:10px 16px;font-size:15px}
-.brand{font-weight:700;color:#8f7bff;text-decoration:none;white-space:nowrap;font-size:15px}
-.ai{background:linear-gradient(135deg,rgba(124,92,255,.12),rgba(76,195,255,.08));border:1px solid rgba(124,92,255,.4);border-radius:14px;padding:18px;margin-bottom:26px}
-.ai .label{font-size:12px;letter-spacing:.4px;text-transform:uppercase;color:#a795ff;margin-bottom:8px}
-.ai .text{line-height:1.65;color:#dfe2ea}
+.brand{font-weight:700;color:#60a5fa;text-decoration:none;white-space:nowrap;font-size:15px}
+.ai{background:linear-gradient(135deg,rgba(37,99,235,.14),rgba(14,165,233,.08));border:1px solid rgba(59,130,246,.45);border-radius:14px;padding:18px;margin-bottom:26px}
+.ai .label{font-size:12px;letter-spacing:.4px;text-transform:uppercase;color:#7db2ff;margin-bottom:8px}
+.ai .text{line-height:1.65;color:#dfe6f2}
 .err{background:rgba(255,90,90,.08);border:1px solid rgba(255,90,90,.35);color:#ff9d9d;padding:14px 16px;border-radius:12px;margin-bottom:22px}
-.meta{color:#6b7280;font-size:13px;margin:6px 0 18px}
+.meta{color:#64748b;font-size:13px;margin:6px 0 18px}
 .result{margin-bottom:22px}
-.result .num{color:#565d6b;font-size:13px;margin-right:6px}
-.result .title{color:#8ab4ff;font-size:18px;text-decoration:none;font-weight:600}
+.result .num{color:#4a5875;font-size:13px;margin-right:6px}
+.result .title{color:#7cb3ff;font-size:18px;text-decoration:none;font-weight:600}
 .result .title:hover{text-decoration:underline}
-.result .url{color:#6fcf8f;font-size:13px;margin:2px 0;word-break:break-all}
-.result .eng{color:#565d6b;font-size:11.5px;margin-left:6px}
-.result .snippet{color:#aab0bd;font-size:14.5px;line-height:1.5}
-footer{color:#565d6b;font-size:12.5px;text-align:center;margin-top:40px}
-.badge{display:inline-block;font-size:12px;color:#7ee2a8;border:1px solid rgba(126,226,168,.4);padding:3px 10px;border-radius:999px;margin-top:18px}
+.result .url{color:#58c98c;font-size:13px;margin:2px 0;word-break:break-all}
+.result .eng{color:#4a5875;font-size:11.5px;margin-left:6px}
+.result .snippet{color:#a8b2c6;font-size:14.5px;line-height:1.5}
+footer{color:#46536e;font-size:12.5px;text-align:center;margin-top:40px}
+.badge{display:inline-block;font-size:12px;color:#79e0b0;border:1px solid rgba(121,224,176,.4);padding:3px 10px;border-radius:999px;margin-top:18px}
 "#;
 
 fn page(title: &str, body: &str) -> String {

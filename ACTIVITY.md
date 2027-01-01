@@ -1151,3 +1151,30 @@ correct since Session 17; user-side `git pull` needed, noted in the report).
   57 green (0.2.8 verification).
 - Note: fixes are on main, unreleased — they ship with the next bump (0.2.9)
   on the user's go-ahead. Committed + pushed.
+
+## Session 19 — UI theme (black → dark blue) + NeelSearchEngine full test (2027-01-01)
+
+- [repo] User: no "jarvis" name anywhere + app colors from black → dark blue.
+  Search: ZERO matches for "jarvis" in the working tree AND the entire git
+  history (`git log -S jarvis -i` empty) — nothing to remove; the zyxo links
+  in README are the user's own content, untouched. Restyled src/render.rs
+  CSS: body background now a fixed vertical gradient #000000 → #02060f →
+  #071230 → #0b1d4a (black → dark blue); purple accents swapped to the blue
+  family (logo gradient #4f8dff→#8cc6ff, button #1d4ed8→#3b82f6 + hover,
+  focus ring, AI-box tint, brand/title colors); errors stay red, URLs keep
+  green. Rebuilt; server restarted — delivered HTML on / and /search carries
+  the gradient (verified via curl); /health now reports 0.2.8.
+- [phone] Engine test battery (user: "test the search engine" → clarified
+  "I mean NeelSearchEngine"). HTTP 7/7: HTML search page (18 live results,
+  theme served), API search (3/3 providers ok), cache (cache_hits 0→1),
+  page fetch, suggest, error cases 400/400/404/400, stats. CLI: version
+  0.2.8, search (16 results), page, turbo 3/3 live, research markdown
+  digest, empty query → usage exit 2, invalid URL → honest error exit 1.
+  NeelSearchEngine wrapper 12/12: binary discovery; search (18 results,
+  2.93s, all providers ok); deep=2 (22 results, answer None honest); page;
+  page(invalid) → RuntimeError; turbo list 3/3 (1.14s, ranked_top); turbo
+  single string → queries_run 1 (Session 18 audit fix verified live);
+  research json (page ok, 300-char excerpt) + md; search("   ") → honest
+  RuntimeError; _find_local alias; custom timeout.
+- Note: theme + Session 18 audit fixes are unreleased — they ship with the
+  next bump (0.2.9) on the user's go-ahead.
