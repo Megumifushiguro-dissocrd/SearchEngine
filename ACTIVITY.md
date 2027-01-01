@@ -1331,3 +1331,56 @@ server). Fix (integration-level, architecture preserved):
 Verified live: good config -> 3/3 shards, 9 results, 0 errors; bad config
 -> red startup warning naming KittenBridge + error carrying endpoint + fix.
 Gates: 102+14 Rust (0 warnings), 78 Python.
+
+## Session 22 — 0.3.3: NetLogs, persistent shard ids, neel-continue, shutdown, /shards (2027-01-01)
+
+User spec (8 items): engine() shutdown / NetLogs logging module /
+neel-continue CLI / persistent 20-ish-char shard ids in JSON / JSON
+gateway endpoint / performance pass / version 0.3.3 / testing.
+
+### Shipped
+- **NetLogs** (`src/netlogs.rs`): automatic real-event logging —
+  🟦[Net Gateway] connected / 🔴[Already Taken] port / [Neel] Shard ID /
+  🟢[REQUEST] name+description / 🟡[Fetching] / [Fetched] Success/Failed/
+  Empty (REAL counts) / [WARNING] (breaker open) / [ALERT] (all providers
+  failed). UTC timestamps, NEEL_LOG_LEVEL verbosity, colour/plain modes,
+  2s dedup window (bounded map), zero credentials, stderr-only (stdout
+  stays JSON). Wired: server bind, shard routes, /api/search, breaker,
+  multishard shard creation.
+- **Persistent shard ids** (`src/shardid.rs`): `neel-xxxxxx-xxxxx-xxxxxx-xx`
+  (e.g. neel-ant3028-20374-103843-00) in shard_ids.json
+  (NEEL_SHARD_IDS_PATH), preserved across restarts, shared by server shard
+  routes + MultiShard. FRESH entropy per new shard (caught + fixed a real
+  collision flaw: reused entropy gave identical ids — get_or_assign_fresh).
+- **JSON gateway** `GET /shards`: name / shard_id / status(active|idle 60s)
+  / search_count / error_count / last_activity. /{shard_id} history now
+  carries shard_id + error_count + last_activity. "shards" reserved.
+- **Graceful shutdown**: `POST /shutdown` (idempotent, exits 0, NetLogs
+  line) + `NeelSearchEngine.close()` (NEEL_SEARCH_URL-aware, honest
+  "not_running" on repeats). MultiShard.close() already idempotent.
+- **neel-continue** (4th console script): pure client of the RUNNING
+  engine — You:/Result: REPL, multiple requests, clean exit on
+  exit/quit/Ctrl-D, health check with fix hint, --url > NEEL_SEARCH_URL >
+  :8080. No duplicate engine/shards.
+- **Perf pass (honest)**: verified ureq 2.12 connection pooling is already
+  in place (single shared agents — engine + per-manager); dedupe_key
+  allocation-skipping implemented + behavior-proven by tests, BUT bench
+  shows no gain on adversarial mixed-case input (7.94->8.09us/call, branch
+  checks cost as much as the copies) — kept for the common lowercase case,
+  bench #[ignore]d, reported honestly: dedupe is sub-ms vs ~1s network;
+  the real speed levers remain shard count, single-flight, disk cache.
+  Shard-parallelism is by design (capacity = memory budget) — documented.
+- Docs: download.md (NetLogs/shard ids/continue/shutdown/shards + env),
+  README (features/endpoints/env), ARCHITECTURE.md (module map + 4 console
+  scripts).
+
+### Verification split (phone-friendly)
+- Python: 90 tests green LOCALLY (78 + 12 new test_continue).
+- Rust: full suite runs in CI (GitHub runners) — phone kept free after the
+  user flagged device crawl from repeated local compiles. Local: cargo
+  check clean (0 warnings), fmt clean.
+- e2e tests added: /shards shape, /shutdown responds+exits, persistent-id
+  format in /{shard_id}, isolated NEEL_SHARD_IDS_PATH per test server.
+
+### Release
+- 0.3.3 bump + tag next; CI publishes; PyPI + fresh-venv verification.
