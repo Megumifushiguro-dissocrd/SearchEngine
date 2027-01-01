@@ -175,6 +175,17 @@ controller (`.search_many(...)`, `.shard_status()`, `.shutdown()`).
 `Afk_time` = idle seconds before sleep (governs shard sleep when
 `MultiShard_sleep_after` is unset). Rule **R10** governs usage.
 
+**What `Url` is (and the HTTP 404 trap):** top-level `Url` = the base URL
+of the NeelSearchEngine **engine server** — the process started with plain
+`neel-search`. Every shard searches by calling `{Url}/api/search?q=...`,
+so `Url` MUST serve that route (default `http://127.0.0.1:8080`). It is
+NOT `Llm.Url` (that's the LLM endpoint, e.g. Ollama) and NOT KittenBridge
+(:8090, serves `/bridge` only — pointing shards there makes EVERY search
+return HTTP 404). `MultiShard(...)` now preflights `{Url}/health` at
+startup and prints a visible verdict: blue = engine reachable, red = wrong
+server (named), yellow = not up yet. A 404 mid-run also names the exact
+endpoint it hit and the fix.
+
 ### 6.4 CLI cheat sheet
 
 ```bash

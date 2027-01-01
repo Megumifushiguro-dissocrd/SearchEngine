@@ -548,5 +548,37 @@ class SearchAfkAndRamTests(unittest.TestCase):
             ctrl.shutdown()
 
 
+class UrlPreflightDiagnosisTests(unittest.TestCase):
+    """The pure classifier behind MultiShard._preflight_url — the fix for
+    the 'all shards return HTTP 404' mystery: a wrong `Url` (pointing at
+    KittenBridge or any non-engine server) is now diagnosed at startup."""
+
+    def test_engine_health_is_ok(self):
+        level, msg = ms._health_diagnosis(True, {"status": "ok", "version": "0.3.1"})
+        self.assertEqual(level, "ok")
+        self.assertIn("Url looks right", msg)
+
+    def test_kittenbridge_health_warns_and_names_it(self):
+        body = {"status": "ok", "rule_code": 1299, "component": "KittenBridge"}
+        level, msg = ms._health_diagnosis(True, body)
+        self.assertEqual(level, "warn")
+        self.assertIn("KittenBridge", msg)
+        self.assertIn("NOT the NeelSearchEngine engine", msg)
+        self.assertIn("neel-search", msg)  # the fix hint
+
+    def test_unreachable_is_info_not_alarm(self):
+        level, msg = ms._health_diagnosis(False, None)
+        self.assertEqual(level, "info")
+        self.assertIn("not reachable", msg)
+
+    def test_unknown_json_warns(self):
+        level, _ = ms._health_diagnosis(True, {"hello": "world"})
+        self.assertEqual(level, "warn")
+
+    def test_non_json_body_warns(self):
+        level, _ = ms._health_diagnosis(True, "<html>oops</html>")
+        self.assertEqual(level, "warn")
+
+
 if __name__ == "__main__":
     unittest.main()

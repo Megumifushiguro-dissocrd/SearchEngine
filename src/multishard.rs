@@ -1331,6 +1331,33 @@ fn error_result(
     Value::Object(map)
 }
 
+/// Build an honest, SELF-DIAGNOSING message for a non-200 engine response.
+/// A bare "HTTP 404 / not found" sends people hunting; this names the exact
+/// endpoint that was hit and, for 404, the classic cause: `Url` pointing at
+/// a server that does not serve the engine route `/api/search` (e.g.
+/// KittenBridge on :8090, or the `Llm.Url` endpoint by mistake).
+pub fn non200_message(
+    status: u16,
+    remote_error: Option<&str>,
+    endpoint: &str,
+    url: &str,
+) -> String {
+    let base = match remote_error {
+        Some(e) if !e.trim().is_empty() => format!("HTTP {status}: {}", e.trim()),
+        _ => format!("HTTP {status}"),
+    };
+    if status == 404 {
+        format!(
+            "{base} — {endpoint} returned 404: the server at {url} does not serve the \
+             engine route /api/search. `Url` must point at the NeelSearchEngine ENGINE \
+             server (start it with plain `neel-search`), NOT KittenBridge (:8090, serves \
+             /bridge only) and NOT the `Llm.Url` endpoint. Check `Url` in your config."
+        )
+    } else {
+        format!("{base} — endpoint was {endpoint}")
+    }
+}
+
 fn run_search(inner: &Inner, shard: &Arc<Shard>, query: &str, limit: usize, deep: usize) -> Value {
     let started = Instant::now();
     let mut endpoint = format!(
@@ -1371,12 +1398,17 @@ fn run_search(inner: &Inner, shard: &Arc<Shard>, query: &str, limit: usize, deep
     let elapsed = started.elapsed().as_secs_f64();
     if status != 200 {
         let parsed: Option<Value> = serde_json::from_str(&body).ok();
-        let message = parsed
+        let remote_error = parsed
             .as_ref()
             .and_then(|v| v.get("error"))
             .and_then(|e| e.as_str())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| format!("HTTP {status}"));
+            .map(|s| s.to_string());
+        let message = non200_message(
+            status,
+            remote_error.as_deref(),
+            &endpoint,
+            &inner.config.url,
+        );
         return error_result(query, Some(shard), message, Some(status), Some(elapsed));
     }
     let data: Value = match serde_json::from_str(&body) {
@@ -1653,6 +1685,35 @@ mod tests {
             let cfg = MultiShardConfig::from_value(&v, Path::new("/tmp")).unwrap();
             assert_eq!(cfg.log_path, None);
         }
+    }
+
+    #[test]
+    fn non200_messages_name_the_endpoint_and_the_404_cause() {
+        // 404: must name the endpoint AND the classic wrong-Url cause.
+        let m = non200_message(
+            404,
+            Some("not found"),
+            "http://127.0.0.1:8090/api/search?q=x&limit=5",
+            "http://127.0.0.1:8090",
+        );
+        assert!(m.contains("HTTP 404: not found"), "remote error kept: {m}");
+        assert!(
+            m.contains("http://127.0.0.1:8090/api/search?q=x&limit=5"),
+            "endpoint named"
+        );
+        assert!(m.contains("/api/search"), "route named");
+        assert!(m.contains("KittenBridge"), "classic cause named");
+        assert!(m.contains("neel-search"), "fix hint present");
+
+        // 500 with no remote error: endpoint named, no 404 lecturing.
+        let m2 = non200_message(500, None, "http://h/api/search?q=y&limit=1", "http://h");
+        assert!(m2.starts_with("HTTP 500"), "{m2}");
+        assert!(m2.contains("http://h/api/search?q=y&limit=1"));
+        assert!(!m2.contains("KittenBridge"), "no 404 lecturing for 500");
+
+        // Empty remote error falls back to the bare status.
+        let m3 = non200_message(502, Some("  "), "http://h/api/search", "http://h");
+        assert!(m3.starts_with("HTTP 502 —"), "{m3}");
     }
 
     #[test]

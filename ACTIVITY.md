@@ -1310,3 +1310,24 @@ honestly empty). Reserved routes always win; shard ids validated
 /alpha empty → /alpha/search/v1 (21 results, 1299) → /beta/search/v1
 (25) → /alpha history shows the query + count + rule_code; missing q →
 4000. Released as 0.3.1.
+
+### 0.3.2 — MultiShard HTTP 404 diagnosis (Session 21, continuation)
+User report: MultiShard init fine, 3 shards allocated, search_many() ->
+ALL HTTP 404. Investigation: shards call `{Url}/api/search?q=...` (URL
+trimmed of trailing slashes — not the bug); repo code path verified
+working with a correct Url (3-shard config, real queries, 0 errors).
+REPRODUCED the symptom: Url pointed at KittenBridge (:8090) -> 3/3 errors,
+all "HTTP 404: not found" with no indication of cause. Root cause class:
+`Url` pointing at a server that does not serve /api/search (KittenBridge,
+the `Llm.Url` endpoint by mistake, a path-prefixed proxy, or a stale
+server). Fix (integration-level, architecture preserved):
+- MultiShard.py: startup `_preflight_url()` — best-effort GET {Url}/health,
+  visible colored verdict: dim/blue engine ok, RED names the wrong server
+  (e.g. 'KittenBridge') + the fix, yellow "not up yet". Pure classifier
+  `_health_diagnosis()` (5 unit tests, no network).
+- src/multishard.rs: `non200_message()` — every non-200 now names the exact
+  endpoint hit + the 404 cause/fix (1 unit test).
+- download.md: what `Url` is + the 404 trap documented.
+Verified live: good config -> 3/3 shards, 9 results, 0 errors; bad config
+-> red startup warning naming KittenBridge + error carrying endpoint + fix.
+Gates: 102+14 Rust (0 warnings), 78 Python.

@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.request
 from typing import Any
 
 import neel_afk as _core
@@ -61,6 +62,44 @@ def shard_counts_of(out: Any) -> dict[str, int]:
             if s:
                 counts[str(s)] = counts.get(str(s), 0) + 1
     return counts
+
+
+def _health_diagnosis(reachable: bool, body: Any) -> tuple[str, str]:
+    """Pure classifier for the Url preflight (unit-testable, no network).
+
+    Returns (level, message) with level in {"ok", "warn", "info"}:
+    - the engine's /health carries "version"           -> ok
+    - another service's /health carries "component"   -> warn (names it)
+    - reachable but unrecognizable / not JSON         -> warn
+    - unreachable                                    -> info (may start later)
+    """
+    if not reachable:
+        return (
+            "info",
+            "engine not reachable at that Url yet — if you haven't started it, "
+            "run `neel-search` (shards will connect once it is up)",
+        )
+    if isinstance(body, dict):
+        if "version" in body:
+            return ("ok", "engine reachable — Url looks right")
+        comp = body.get("component")
+        if comp:
+            return (
+                "warn",
+                f"Url points at '{comp}' — that is NOT the NeelSearchEngine engine "
+                "server. Shards will get HTTP 404. Point `Url` at the engine "
+                "(start it with plain `neel-search`), not at KittenBridge (:8090) "
+                "or the `Llm.Url` endpoint.",
+            )
+        return (
+            "warn",
+            "Url responds but doesn't look like the NeelSearchEngine engine "
+            "(/health had no version). Shards may get HTTP 404 — check `Url`.",
+        )
+    return (
+        "warn",
+        "Url responds but not with JSON — shards may get HTTP 404. Check `Url`.",
+    )
 
 
 def _colors_on() -> bool:
@@ -224,10 +263,60 @@ class MultiShard:
             text=True,
             bufsize=1,
         )
+        self._preflight_url()
 
     @classmethod
     def from_config(cls, config: Any = None, **kwargs: Any) -> "MultiShard":
         return cls(config, **kwargs)
+
+    def _preflight_url(self) -> None:
+        """Best-effort VISIBLE diagnostic: is `Url` actually the engine?
+
+        Prints one colored line to stderr at startup (the terminal contract:
+        blue fine / yellow caution / red problem). NEVER raises — the engine
+        may simply not be started yet, and init must not fail because of a
+        probe."""
+        try:
+            with open(self._config_path, "r", encoding="utf-8") as fh:
+                cfg = json.load(fh)
+            url = str(cfg.get("Url") or "").strip().rstrip("/")
+            if not url:
+                print(
+                    _paint(
+                        "red",
+                        "[Neel] WARNING: config has no `Url` — shards cannot search. "
+                        "Set `Url` to the engine server (e.g. http://127.0.0.1:8080).",
+                    ),
+                    file=sys.stderr,
+                )
+                return
+            try:
+                req = urllib.request.Request(
+                    url + "/health", headers={"Accept": "application/json"}
+                )
+                with urllib.request.urlopen(req, timeout=2) as r:
+                    body = json.loads(r.read().decode("utf-8", "replace"))
+                reachable = True
+            except Exception:
+                body, reachable = None, False
+            level, msg = _health_diagnosis(reachable, body)
+            if level == "ok":
+                print(
+                    _paint("dim", f"[Neel] preflight: {msg} — {url}/health"),
+                    file=sys.stderr,
+                )
+            elif level == "warn":
+                print(
+                    _paint("red", f"[Neel] WARNING: {msg} (checked {url}/health)"),
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    _paint("yellow", f"[Neel] preflight: {msg}"),
+                    file=sys.stderr,
+                )
+        except Exception:
+            pass  # preflight is best-effort; it must never break init
 
     def _resolve_config(self, config: Any) -> str:
         if config is None:
