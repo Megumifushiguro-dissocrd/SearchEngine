@@ -818,10 +818,49 @@ fn server_mode() {
         }
     };
 
-    println!(
-        "{}",
-        neel_search::term::ok(&format!("⚡ NeelSearchEngine listening on http://{addr}"))
+    // Discord-style gateway boot sequence — real provider probes, honest
+    // latencies (NEEL_GATEWAY_PROBE=0 skips the probes; the sequence then
+    // says so instead of faking "connected").
+    let probes = if neel_search::gateway::probe_enabled() {
+        let p = neel_search::gateway::probe_all();
+        for x in p.iter().filter(|x| !x.ok) {
+            neel_search::netlogs::warning(&format!(
+                "provider probe failed: {} — {} (retried on first search)",
+                x.name, x.detail
+            ));
+        }
+        p
+    } else {
+        Vec::new()
+    };
+    let cache_note = if neel_search::diskcache::enabled() {
+        format!(
+            "memory (TTL {}s, {} entries) + disk ({} MB budget)",
+            std::env::var("CACHE_TTL").unwrap_or_else(|_| "300".into()),
+            std::env::var("NEEL_CACHE_MAX_ENTRIES").unwrap_or_else(|_| "512".into()),
+            std::env::var("NEEL_DISK_CACHE_MB").unwrap_or_else(|_| "16".into()),
+        )
+    } else {
+        format!(
+            "memory (TTL {}s, {} entries) + disk OFF",
+            std::env::var("CACHE_TTL").unwrap_or_else(|_| "300".into()),
+            std::env::var("NEEL_CACHE_MAX_ENTRIES").unwrap_or_else(|_| "512".into()),
+        )
+    };
+    let breaker_note = format!(
+        "threshold {} consecutive failures, cooldown {}s",
+        neel_search::breaker::threshold(),
+        neel_search::breaker::cooldown_secs()
     );
+    for line in neel_search::gateway::boot_lines(
+        env!("CARGO_PKG_VERSION"),
+        &probes,
+        &cache_note,
+        &breaker_note,
+        &addr,
+    ) {
+        println!("{line}");
+    }
     println!(
         "   AI answers: {}",
         if neel_search::ai::is_configured() {
@@ -848,7 +887,7 @@ fn server_mode() {
         neel_search::search::http_retries(),
         neel_search::search::http_max_redirects(),
     );
-    println!("   Endpoints: / · /search?q= · /api/search?q=[&deep=N&limit=N] · /page?url= · /research?q=[&pages=&chars=&format=] · /suggest?q= · /stats · /health · /schema[?name=] · /rules · /download.md");
+    println!("   Endpoints: / · /search?q= · /api/search?q=[&deep=N&limit=N] · /page?url= · /research?q=[&pages=&chars=&format=] · /suggest?q= · /stats · /health · /schema[?name=] · /rules · /shards · /shutdown · /download.md");
     println!("   Shard URLs: /{{shard_id}}/search/v1?q=... (search via that shard) · /{{shard_id}} (its last 100 searches)");
 
     for request in server.incoming_requests() {

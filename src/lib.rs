@@ -19,6 +19,7 @@ pub mod ai;
 pub mod breaker;
 pub mod device;
 pub mod diskcache;
+pub mod gateway;
 pub mod history;
 pub mod multishard;
 pub mod netlogs;
