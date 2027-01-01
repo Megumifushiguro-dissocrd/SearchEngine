@@ -208,6 +208,23 @@ python3 KittenBridge.py [--serve --port 8090 | --ask "..." --llm none|device|api
 | `GET /rules` | the NEELRC rule-code table (1299 = working) — see **rulecode.md** |
 | `GET /download.md` | **this guide** |
 | `GET /search?q=...` | HTML UI |
+| `GET /{shard_id}/search/v1?q=...` | **search VIA that shard** — response stamped `"shard": "<id>"` + rule_code; the shard keeps its own last-100 history |
+| `GET /{shard_id}` | **that shard's history** — the last 100 searches run through its `/search/v1` (`{ts, query, count, rule_code, ok}` newest-first + cumulative `searches_total`); empty honestly |
+
+**Per-shard URLs** (0.3.1): shard ids are your names (`alpha`, `beta`,
+`shard-7` — 1-32 chars `[A-Za-z0-9_-]`; reserved engine routes always win).
+Every shard search logs `[Neel] Shard ID: <id> — "<query>" (N results,
+rule_code 1299)` to the server log, in blue (red on failure). Shard state
+is per server process and bounded (100 entries/shard):
+
+```console
+$ curl "http://127.0.0.1:8080/alpha/search/v1?q=rust%20language"
+{"query":"rust language","count":21,...,"rule_code":1299,"shard":"alpha"}
+$ curl "http://127.0.0.1:8080/alpha"
+{"rule_code":1299,"shard":"alpha","searches_total":1,
+ "history_last_100":[{"ts":...,"query":"rust language","count":21,
+ "rule_code":1299,"ok":true}],...}
+```
 
 ### Rule codes (NEELRC) — one number per outcome
 

@@ -2,9 +2,9 @@ mod render;
 
 use neel_search::stats;
 use neel_search::{NeelSearchEngine, SearchResult};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 use tiny_http::{Header, Response, Server, StatusCode};
 
@@ -29,7 +29,10 @@ fn print_help() {
     println!(
         "neel-search {} — unlimited scraper-powered search engine for humans and AI agents\n\n\
          USAGE (server):\n  \
-           neel-search                        start web UI + JSON API on 127.0.0.1:8080 (PORT to change)\n\n\
+           neel-search                        start web UI + JSON API on 127.0.0.1:8080 (PORT to change)\n  \
+           SHARD URLS (per-shard search + history):\n  \
+             http://HOST:PORT/{{shard_id}}/search/v1?q=...   search via that shard\n  \
+             http://HOST:PORT/{{shard_id}}                    that shard's last 100 searches\n\n\
          USAGE (agent CLI):\n  \
            neel-search search \"query\"         JSON results + AI answer (if key set)\n  \
            neel-search search \"q\" --deep 3    also fetch top 3 pages into the AI context\n  \
@@ -825,6 +828,7 @@ fn server_mode() {
         neel_search::search::http_max_redirects(),
     );
     println!("   Endpoints: / · /search?q= · /api/search?q=[&deep=N&limit=N] · /page?url= · /research?q=[&pages=&chars=&format=] · /suggest?q= · /stats · /health · /schema[?name=] · /rules · /download.md");
+    println!("   Shard URLs: /{{shard_id}}/search/v1?q=... (search via that shard) · /{{shard_id}} (its last 100 searches)");
 
     for request in server.incoming_requests() {
         std::thread::spawn(move || handle(request));
@@ -1123,7 +1127,190 @@ fn handle(request: tiny_http::Request) {
             "text/markdown; charset=utf-8",
             include_str!("../download.md").to_string(),
         ),
-        _ => respond(request, 404, HTML, render::not_found()),
+        // ---- Per-shard URLs (0.3.1) --------------------------------------
+        //   GET /{shard_id}/search/v1?q=...  -> search VIA that shard
+        //   GET /{shard_id}                  -> that shard's last 100 searches
+        // Shard ids are caller-chosen names (alpha, beta, shard-7, ...);
+        // reserved engine routes always win. Bounded: 100 entries per shard.
+        _ => {
+            let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+            let valid_shard = |id: &str| is_shard_id(id) && !RESERVED_SHARD_NAMES.contains(&id);
+            match segs.as_slice() {
+                [id] if valid_shard(id) => {
+                    let (total, entries) = shard_history(id);
+                    let v = serde_json::json!({
+                        "rule_code": neel_search::rulecode::WORKING,
+                        "shard": id,
+                        "searches_total": total,
+                        "history_last_100": entries,
+                        "note": "per-shard history for this server process — the last 100 searches run through /{id}/search/v1",
+                    });
+                    respond(request, 200, JSON, v.to_string())
+                }
+                [id, "search", "v1"] if valid_shard(id) => {
+                    if q.is_empty() {
+                        let (code, msg) = q_err_code(&params);
+                        respond(request, 400, JSON, json_err_rc(code, msg));
+                        return;
+                    }
+                    let engine = NeelSearchEngine::new();
+                    match engine.ask(&q) {
+                        Ok(resp) => {
+                            let hit = ShardHit {
+                                ts: now_secs(),
+                                query: q.clone(),
+                                count: resp.count,
+                                rule_code: neel_search::rulecode::WORKING,
+                                ok: true,
+                            };
+                            shard_record(id, &hit);
+                            eprintln!(
+                                "{}",
+                                neel_search::term::ok(&format!(
+                                    "[Neel] Shard ID: {id} — \"{}\" ({} results, rule_code 1299)",
+                                    q, resp.count
+                                ))
+                            );
+                            // Stamp the shard identity onto the response.
+                            let mut v = match serde_json::to_value(&resp) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    respond(
+                                        request,
+                                        500,
+                                        JSON,
+                                        json_err_rc(
+                                            neel_search::rulecode::INTERNAL,
+                                            &e.to_string(),
+                                        ),
+                                    );
+                                    return;
+                                }
+                            };
+                            if let Some(map) = v.as_object_mut() {
+                                map.insert("shard".to_string(), serde_json::json!(id));
+                            }
+                            respond(request, 200, JSON, v.to_string())
+                        }
+                        Err(e) => {
+                            shard_record(
+                                id,
+                                &ShardHit {
+                                    ts: now_secs(),
+                                    query: q.clone(),
+                                    count: 0,
+                                    rule_code: neel_search::rulecode::PROVIDERS_FAILED,
+                                    ok: false,
+                                },
+                            );
+                            eprintln!(
+                                "{}",
+                                neel_search::term::err(&format!(
+                                    "[Neel] Shard ID: {id} — \"{}\" FAILED (rule_code 5020): {e}",
+                                    q
+                                ))
+                            );
+                            respond(
+                                request,
+                                502,
+                                JSON,
+                                json_err_rc(neel_search::rulecode::PROVIDERS_FAILED, &e),
+                            )
+                        }
+                    }
+                }
+                _ => respond(request, 404, HTML, render::not_found()),
+            }
+        }
+    }
+}
+
+// ---- Per-shard state (bounded, in-process) --------------------------------
+
+/// One recorded search through a shard (ring-buffer entry).
+#[derive(Clone, serde::Serialize)]
+struct ShardHit {
+    ts: u64,
+    query: String,
+    count: usize,
+    rule_code: u32,
+    ok: bool,
+}
+
+#[derive(Default)]
+struct ShardState {
+    ring: VecDeque<ShardHit>,
+    total: u64,
+}
+
+static SHARDS: OnceLock<Mutex<HashMap<String, ShardState>>> = OnceLock::new();
+
+fn shards() -> &'static Mutex<HashMap<String, ShardState>> {
+    SHARDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Shard ids: 1-32 chars of [A-Za-z0-9_-] (paths like /alpha, /shard-7).
+fn is_shard_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 32
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Engine routes that always win over shard paths.
+const RESERVED_SHARD_NAMES: [&str; 10] = [
+    "search",
+    "api",
+    "page",
+    "research",
+    "suggest",
+    "health",
+    "stats",
+    "schema",
+    "rules",
+    "download.md",
+];
+
+/// Record one search in a shard's ring (capped at 100) + cumulative total.
+fn shard_record(id: &str, hit: &ShardHit) {
+    let mut map = shards().lock().unwrap_or_else(|e| e.into_inner());
+    let st = map.entry(id.to_string()).or_default();
+    st.total += 1;
+    st.ring.push_back(hit.clone());
+    while st.ring.len() > 100 {
+        st.ring.pop_front();
+    }
+}
+
+/// (cumulative total, last-100 entries newest-first) for a shard.
+fn shard_history(id: &str) -> (u64, Vec<serde_json::Value>) {
+    let map = shards().lock().unwrap_or_else(|e| e.into_inner());
+    match map.get(id) {
+        None => (0, Vec::new()),
+        Some(st) => {
+            let entries = st
+                .ring
+                .iter()
+                .rev()
+                .map(|h| {
+                    serde_json::json!({
+                        "ts": h.ts,
+                        "query": h.query,
+                        "count": h.count,
+                        "rule_code": h.rule_code,
+                        "ok": h.ok,
+                    })
+                })
+                .collect();
+            (st.total, entries)
+        }
     }
 }
 

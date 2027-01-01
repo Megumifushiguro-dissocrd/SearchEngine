@@ -35,6 +35,7 @@ why in the `providers` map, and never fabricates results.
 - 🎨 **Terminal colors** — 🔵 blue = fine · 🟡 yellow = device problem · 🔴 red = error; auto-on in real terminals (`NEEL_COLOR`/`NO_COLOR` control)
 - 💀 **Dead-website honesty** — targeting a gone website returns 404 + rule 4004 + *"The server might be transferred or the server might be stopped"* (raw cause kept in `detail`)
 - 🐱 **`[Neel] Shard ID:` lines** — MultiShard batches show per-shard activity (blue); `MultiShard.shard_report(out)` does the same from Python on any output shape
+- 🗂️ **Per-shard URLs** — `/{shard_id}/search/v1?q=...` searches via a named shard (response stamped `shard` + rule_code); `/{shard_id}` returns that shard's last 100 searches; every shard search logs `[Neel] Shard ID:` to the server log
 - 🧩 **Every interface** — web UI, JSON API (CORS-open), native Rust CLI (`neel-search`, `neel-multishard`), Rust library, Python wrappers (`neelsearch`, `SearchEngine.SearchAfk`, `MultiShard` shim)
 - 🧪 **Unit tests** — `cargo test` (82) covers parsers, URL validation, dedupe, provider merge/reporting, breaker/single-flight/disk-cache/history/schema logic; Python `unittest` (65) covers the wrappers and services — all mocked, no network needed in CI
 - 🪶 **Tiny stack** — `tiny_http` + `ureq` + `scraper`, single stripped ~4.2 MB binary, no database; thin-LTO release profile keeps compiles fast without giving up runtime speed
@@ -126,6 +127,8 @@ without the AI answer box.
 | `GET /stats` | `{uptime_seconds, requests, searches, cache_hits, disk_hits, flight_coalesced, providers{calls,avg_ms,...}, breakers{state,...}, ...}` |
 | `GET /schema[?name=...]` | JSON Schemas (draft-07) for every response type |
 | `GET /rules` | the NEELRC rule-code table (1299 = working) |
+| `GET /{shard_id}/search/v1?q=...` | search via that shard (response stamped with `shard` + rule_code) |
+| `GET /{shard_id}` | that shard's last 100 searches (its own history) |
 
 All API responses are CORS-open (`Access-Control-Allow-Origin: *`) for easy
 browser/app use. Errors are JSON `{"error": "..."}` with appropriate status

@@ -202,7 +202,12 @@ fn missing_query_is_a_400_with_honest_error() {
 #[test]
 fn unknown_route_is_404() {
     let s = Server::start();
-    let (code, _, _) = s.get("/definitely-not-a-route");
+    // Multi-segment unknown paths 404. NOTE: a SINGLE segment like
+    // /something-is-a-valid-shard-id-and-serves-that-shard's-history
+    // (possibly empty) — that's the per-shard URL contract, not a 404.
+    let (code, _, _) = s.get("/a/b");
+    assert_eq!(code, 404);
+    let (code, _, _) = s.get("/definitely/not/a/route/at/all");
     assert_eq!(code, 404);
 }
 
@@ -212,6 +217,56 @@ fn cors_preflight_is_open() {
     let (code, _, cors) = s.request("OPTIONS", "/api/search");
     assert_eq!(code, 204);
     assert_eq!(cors.as_deref(), Some("*"));
+}
+
+#[test]
+fn shard_history_endpoint_is_1299_and_honestly_empty() {
+    let s = Server::start();
+    let (code, body, _) = s.get("/neeltest-alpha");
+    assert_eq!(code, 200);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rule_code"], serde_json::json!(1299));
+    assert_eq!(v["shard"], serde_json::json!("neeltest-alpha"));
+    assert_eq!(v["searches_total"], serde_json::json!(0));
+    assert_eq!(v["history_last_100"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn reserved_routes_still_win_over_shard_paths() {
+    let s = Server::start();
+    // /stats must NOT be treated as a shard id named "stats".
+    let (code, body, _) = s.get("/stats");
+    assert_eq!(code, 200);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        v.get("shard").is_none(),
+        "stats must not become a shard response"
+    );
+    assert!(v["rule_code"].is_number());
+}
+
+#[test]
+fn shard_search_missing_q_is_4000_and_empty_q_is_4001() {
+    let s = Server::start();
+    // No q parameter AT ALL -> 4000 (missing parameter).
+    let (code, body, _) = s.get("/neeltest-beta/search/v1");
+    assert_eq!(code, 400);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rule_code"], serde_json::json!(4000));
+    // q present but empty -> 4001 (empty query).
+    let (code, body, _) = s.get("/neeltest-beta/search/v1?q=%20");
+    assert_eq!(code, 400);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rule_code"], serde_json::json!(4001));
+}
+
+#[test]
+fn invalid_shard_ids_and_unknown_subpaths_are_404() {
+    let s = Server::start();
+    assert_eq!(s.get("/bad!id").0, 404, "invalid chars in shard id");
+    assert_eq!(s.get("/bad!id/search/v1").0, 404);
+    assert_eq!(s.get("/neeltest-gamma/other").0, 404, "unknown subpath");
+    assert_eq!(s.get("/a/b/c/d/e").0, 404, "too many segments");
 }
 
 #[test]

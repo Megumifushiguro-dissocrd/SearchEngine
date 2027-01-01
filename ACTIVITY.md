@@ -1298,3 +1298,15 @@ went with **0.3.0** (proper minor bump). Decided everything else alone.
   bing-rss/duckduckgo-lite/wikipedia all `ok`; KittenBridge ask()
   rule_code 1299; MultiShard.shard_report present.
 - Live server on this box: 0.3.0, /health rule_code 1299.
+
+### 0.3.1 — per-shard URLs (Session 21, continuation)
+User: "let the code run I will checkout the shard url once" — the
+per-shard HTTP URLs from the earlier spec didn't exist yet, so shipped
+them: `GET /{shard_id}/search/v1?q=...` (search via a named shard,
+response stamped `shard` + rule_code, `[Neel] Shard ID:` log line per
+search) and `GET /{shard_id}` (that shard's last 100 searches, bounded +
+honestly empty). Reserved routes always win; shard ids validated
+(1-32 `[A-Za-z0-9_-]`). +4 e2e tests (116 Rust total). Live-verified:
+/alpha empty → /alpha/search/v1 (21 results, 1299) → /beta/search/v1
+(25) → /alpha history shows the query + count + rule_code; missing q →
+4000. Released as 0.3.1.
