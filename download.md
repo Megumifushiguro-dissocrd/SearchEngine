@@ -114,13 +114,18 @@ for r in data["results"]:
 | `.page(url)` | `{url (final, after redirects), title, text, truncated}` | readable text; body capped by `MAX_PAGE_BYTES` (5 MiB default) |
 | `.turbo(queries, threads=4, limit=5, top=20)` | `neel-turbo/v1` report: `wall_seconds, throughput_qps, queries_ok/empty/error, results_total, unique_results, latency_s{avg,min,p50,p95,max}, providers, ranked_top[{url,title,hits,engines,queries,snippet}], per_query[...]` | parallel batch in the Rust pool; ≤500 queries; threads 1–16; `limit=0` unlimited |
 | `.research(topic, pages=3, chars=4000, fmt="json")` | `neel-research/v1` report: `{topic, count, sources[{n,title,url,engine,snippet,page{ok,title,url,excerpt,truncated,elapsed_s}\|{ok:false,error}\|null}], stats{wall_seconds,pages_ok,pages_failed,providers}}`; `fmt="md"` → `{topic, markdown}` | searches, fetches top `pages` pages **in parallel**, quotes excerpts; `pages=0` = snippet-only digest of top 5 |
-| `.schema(name=None)` | all 9 JSON Schemas (draft-07), or one by name (`search-response`, `page`, `turbo-report`, `research-digest`, `shard-plan`, `shard-merge`, `watch-report`, `stats`, `error`) | validate your integration's output instead of guessing field names |
+| `.schema(name=None)` | all 10 JSON Schemas (draft-07), or one by name (`search-response`, `page`, `turbo-report`, `research-digest`, `shard-plan`, `shard-merge`, `watch-report`, `stats`, `error`, `rules`) | validate your integration's output instead of guessing field names |
 | `.history(limit=20, grep=None)` | list of `{ts, kind, query, count, top, providers}` records, newest first | what the engine ran recently (`NEEL_HISTORY`, on by default) |
 | `.stats()` | `{requests, searches, cache_hits, disk_hits, flight_coalesced, providers{calls,ok,empty,error,avg_ms,max_ms,last_error}, breakers{state,consecutive_failures}, version}` | per-process counters + per-provider latency + circuit-breaker states |
 | `.doctor(live=False)` | raw text health report | config, cache-file sanity, history store, breaker thresholds/state; `live=True` adds one real probe search |
 | `.clear_cache()` / `.clear_history()` | `{cleared: true, message}` | wipe the disk cache / history store |
 
 Failures: all raise `RuntimeError` with the honest CLI stderr.
+Successes carry `rule_code: 1299` (NEELRC — see rulecode.md).
+
+`MultiShard.shard_report(out)` returns colored `[Neel] Shard ID:` lines
+from ANY search_many output shape; `KittenBridge.ask()` results carry
+`rule_code` (1299 ok / 5002 LLM failed / 5020 search failed).
 
 ### 6.2 `KittenBridge` — OPTIONAL, only when the user wants an LLM
 
@@ -183,6 +188,7 @@ neel-search history [--limit N] [--grep PAT] [--clear]
 neel-search stats                          # this process's counters as JSON
 neel-search clear-cache                    # wipe the persistent disk cache
 neel-search watch "query" [--interval S --times N] [--json]   # poll + diff over time
+neel-search rules                        # the rule-code table (1299 = working)
 neel-search                                # server: UI + JSON API on 127.0.0.1:8080 (PORT env)
 neel-multishard --config C [--status | -q Q -q Q --merge --limit N]
 neel-afk --config C [--status | --init-config P | --force | --once | --benchmark[-live]]
@@ -199,8 +205,21 @@ python3 KittenBridge.py [--serve --port 8090 | --ask "..." --llm none|device|api
 | `GET /suggest?q=...` · `GET /health` | autocomplete / liveness |
 | `GET /stats` | counters: requests, searches, cache + disk hits, coalesced flights, per-provider latency stats, breaker states |
 | `GET /schema[?name=...]` | JSON Schemas (draft-07) for every response type |
+| `GET /rules` | the NEELRC rule-code table (1299 = working) — see **rulecode.md** |
 | `GET /download.md` | **this guide** |
 | `GET /search?q=...` | HTML UI |
+
+### Rule codes (NEELRC) — one number per outcome
+
+Every response carries `rule_code`: **1299 = working** (results are real).
+Failures carry the exact code — 4000 (missing/invalid param), 4001 (empty
+query), **4004 (target website gone: "The server might be transferred or
+the server might be stopped")**, 4040 (unknown route/schema), 5000
+(internal), 5001 (fetch failed), 5002 (LLM failed), 5020 (all providers
+failed); **6001 = working, device strained** (yellow). Terminal colors
+match: blue fine / yellow device / red error (`NEEL_COLOR`/`NO_COLOR`
+control). Full table + examples: **rulecode.md**, `neel-search rules`,
+`GET /rules`, `.schema("rules")`.
 
 ### 6.6 Env vars quick table
 
@@ -219,6 +238,8 @@ python3 KittenBridge.py [--serve --port 8090 | --ask "..." --llm none|device|api
 | `NEEL_CACHE_MAX_ENTRIES` | memory-cache entry cap (lower it on tiny devices) | `512` |
 | `NEEL_HISTORY` / `NEEL_HISTORY_MAX` / `NEEL_HISTORY_PATH` | query history recording | on / `500` / `~/.neelsearch/history.jsonl` |
 | `NEEL_CB_THRESHOLD` / `NEEL_CB_COOLDOWN_SECS` | circuit breaker: consecutive failures before pausing a provider / pause length | `3` / `30` |
+| `NEEL_COLOR` / `NO_COLOR` | terminal colors (`auto`/`always`/`never`; no-color.org standard) | `auto` / unset |
+| `NEEL_LOW_MEM_PCT` | low-memory threshold for the yellow rule 6001 | `10` |
 
 ## 7. Templates (copy-adapt — never invent beyond these)
 

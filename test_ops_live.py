@@ -46,11 +46,12 @@ class OpsLiveTests(unittest.TestCase):
 
     # ---- schema ----
 
-    def test_schema_live_returns_all_nine(self):
+    def test_schema_live_returns_all_ten(self):
         schemas = self.eng.schema()
         expected = {
             "search-response", "page", "turbo-report", "research-digest",
             "shard-plan", "shard-merge", "watch-report", "stats", "error",
+            "rules",
         }
         self.assertEqual(set(schemas), expected)
         for name, s in schemas.items():

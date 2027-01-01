@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value};
 
-pub const NAMES: [&str; 9] = [
+pub const NAMES: [&str; 10] = [
     "search-response",
     "page",
     "turbo-report",
@@ -14,9 +14,19 @@ pub const NAMES: [&str; 9] = [
     "watch-report",
     "stats",
     "error",
+    "rules",
 ];
 
 fn draft(title: &str, props: Value, required: &[&str]) -> Value {
+    // Every operational response carries a rule_code (NEELRC — 1299 =
+    // working); advertise it so validators never flag it as unexpected.
+    let mut props = props;
+    if let Some(map) = props.as_object_mut() {
+        map.entry("rule_code".to_string()).or_insert(json!({
+            "type": "integer",
+            "description": "NEELRC rule code — 1299 = working; full table: rulecode.md",
+        }));
+    }
     json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
         "title": title,
@@ -165,8 +175,16 @@ pub fn schema(name: &str) -> Option<Value> {
             "error envelope (CLI stderr / JSON APIs)",
             json!({
                 "error": {"type": "string", "description": "honest failure text; never fabricated success"},
+                "detail": {"type": "string", "description": "optional underlying error detail"},
             }),
             &["error"],
+        ),
+        "rules" => draft(
+            "GET /rules + `neel-search rules` (NEELRC table)",
+            json!({
+                "rule_codes": {"type": "array", "items": {"type": "object", "required": ["code", "meaning", "http", "color"], "properties": {"code": {"type": "integer"}, "meaning": {"type": "string"}, "http": {"type": "integer"}, "color": {"enum": ["blue", "yellow", "red"]}}}},
+            }),
+            &["rule_codes"],
         ),
         _ => return None,
     };

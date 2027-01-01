@@ -44,6 +44,37 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from neelsearch import NeelSearchEngine
 
+# Rule codes (NEELRC) — mirror of src/rulecode.rs; full table: rulecode.md.
+RULE_WORKING = 1299           # working — answer/citations are real
+RULE_BAD_REQUEST = 4000       # missing/invalid input
+RULE_EMPTY_QUERY = 4001       # empty question
+RULE_PROVIDERS_FAILED = 5020  # the engine's search failed (all providers)
+RULE_LLM_FAILED = 5002        # the LLM call failed (answer: null, honest)
+RULE_INTERNAL = 5000          # anything else went wrong
+
+
+def _colors_on() -> bool:
+    """Terminal-color decision — same contract as the Rust CLI (term.rs):
+    NEEL_COLOR=always/never wins; NO_COLOR disables; auto follows TERM
+    (and only colorizes when stdout is a real terminal)."""
+    neel = os.environ.get("NEEL_COLOR", "").strip().lower()
+    if neel == "always":
+        return True
+    if neel == "never":
+        return False
+    if os.environ.get("NO_COLOR", "").strip():
+        return False
+    term = os.environ.get("TERM", "").strip().lower()
+    return bool(term) and term != "dumb" and sys.stdout.isatty()
+
+
+def _paint(color: str, text: str) -> str:
+    if not _colors_on():
+        return text
+    codes = {"blue": "\x1b[1;34m", "yellow": "\x1b[1;33m",
+             "red": "\x1b[1;31m", "dim": "\x1b[2m"}
+    return f"{codes.get(color, '')}{text}\x1b[0m"
+
 __all__ = ["KittenBridge", "make_server", "serve"]
 
 DEFAULT_DEVICE_URL = "http://127.0.0.1:11434/v1/chat/completions"
@@ -201,6 +232,7 @@ class KittenBridge:
 
         return {
             "ok": err is None,
+            "rule_code": RULE_WORKING if err is None else RULE_LLM_FAILED,
             "question": q,
             "llm": mode,
             "answer": answer,
@@ -216,12 +248,15 @@ class KittenBridge:
         }
 
     def handle_request(self, payload: dict) -> dict:
-        """API entry point: dict in -> dict out. Never raises on bad input."""
+        """API entry point: dict in -> dict out. Never raises on bad input.
+        Every response carries a rule_code (NEELRC — see rulecode.md)."""
         if not isinstance(payload, dict):
-            return {"ok": False, "error": "payload must be a JSON object"}
+            return {"ok": False, "rule_code": RULE_BAD_REQUEST,
+                    "error": "payload must be a JSON object"}
         q = payload.get("query", payload.get("question"))
         if not isinstance(q, str) or not q.strip():
-            return {"ok": False, "error": "missing 'query' (non-empty string)"}
+            return {"ok": False, "rule_code": RULE_EMPTY_QUERY,
+                    "error": "missing 'query' (non-empty string)"}
         try:
             limit = int(payload.get("limit", 5))
         except (TypeError, ValueError):
@@ -232,12 +267,19 @@ class KittenBridge:
             deep = 0
         mode = str(payload.get("llm", self.llm) or "none").lower()
         if mode not in ("none", "device", "api"):
-            return {"ok": False,
+            return {"ok": False, "rule_code": RULE_BAD_REQUEST,
                     "error": f"llm must be none|device|api, got {mode!r}"}
         try:
             return self.ask(q, llm=mode, limit=limit, deep=deep)
-        except Exception as exc:  # honest API errors
-            return {"ok": False, "question": str(q), "error": str(exc)}
+        except RuntimeError as exc:  # engine search failed (all providers)
+            return {"ok": False, "rule_code": RULE_PROVIDERS_FAILED,
+                    "question": str(q), "error": str(exc)}
+        except ValueError as exc:   # bad input slipped past the checks above
+            return {"ok": False, "rule_code": RULE_BAD_REQUEST,
+                    "question": str(q), "error": str(exc)}
+        except Exception as exc:    # honest catch-all
+            return {"ok": False, "rule_code": RULE_INTERNAL,
+                    "question": str(q), "error": str(exc)}
 
 
 # -- HTTP API (api ==== > KittenBridge) -------------------------------------
@@ -261,7 +303,8 @@ class _BridgeHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path == "/health":
-            self._send(200, {"status": "ok", "component": "KittenBridge"})
+            self._send(200, {"status": "ok", "rule_code": RULE_WORKING,
+                             "component": "KittenBridge"})
         elif path == "/":
             self._send(200, {
                 "name": "KittenBridge",
@@ -313,8 +356,8 @@ def serve(port: int = 8090, bridge: KittenBridge | None = None) -> None:
         )
         raise SystemExit(1)
     host, p = httpd.server_address[0], httpd.server_address[1]
-    print(f"KittenBridge serving on http://{host}:{p} "
-          f"(POST /bridge, GET /health)", flush=True)
+    print(_paint("blue", f"KittenBridge serving on http://{host}:{p} "
+                         f"(POST /bridge, GET /health)"), flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

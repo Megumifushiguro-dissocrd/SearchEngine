@@ -43,7 +43,8 @@ fn print_help() {
             neel-search history [--limit N] [--grep PAT] [--clear]\n  \
             neel-search stats                   this process's /stats as JSON\n  \
             neel-search clear-cache             wipe the persistent disk cache\n  \
-            neel-search watch \"query\" [--interval S --times N] [--json]   poll + diff results over time\n\n\
+            neel-search watch \"query\" [--interval S --times N] [--json]   poll + diff results over time\n  \
+            neel-search rules                        the rule-code table (1299 = working)\n\n\
          FLAGS:\n  \
            --deep N        deep-fetch N result pages (max 10)\n  \
            -h, --help      show this help\n  \
@@ -57,7 +58,8 @@ fn print_help() {
            (+ GEMINI_MODEL, OPENAI_MODEL, OPENAI_BASE_URL)\n  \
             NEEL_DISK_CACHE (0=off), NEEL_DISK_CACHE_MB (16), NEEL_DISK_CACHE_PATH,\n  \
             NEEL_HISTORY (0=off), NEEL_HISTORY_MAX (500), NEEL_HISTORY_PATH,\n  \
-            NEEL_CACHE_MAX_ENTRIES (512), NEEL_CB_THRESHOLD (3), NEEL_CB_COOLDOWN_SECS (30)",
+            NEEL_CACHE_MAX_ENTRIES (512), NEEL_CB_THRESHOLD (3), NEEL_CB_COOLDOWN_SECS (30),\n  \
+            NEEL_COLOR (auto|always|never), NO_COLOR, NEEL_LOW_MEM_PCT (10)",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -103,15 +105,36 @@ fn cli_mode(args: Vec<String>) {
         .to_string();
 
     let run_search = |query: String| {
+        let t0 = Instant::now();
         let res = if deep > 0 {
             engine.ask_deep(&query, deep)
         } else {
             engine.ask(&query)
         };
         match res {
-            Ok(resp) => println!("{}", serde_json::to_string_pretty(&resp).unwrap()),
+            Ok(resp) => {
+                // stdout stays pure JSON (pipe-safe); the human-facing
+                // status line goes to stderr, in BLUE when it's fine.
+                println!("{}", serde_json::to_string_pretty(&resp).unwrap());
+                eprintln!(
+                    "{}",
+                    neel_search::term::ok(&format!(
+                        "[Neel] rule_code 1299 — working: {} results in {:.2}s",
+                        resp.count,
+                        t0.elapsed().as_secs_f64()
+                    ))
+                );
+            }
             Err(e) => {
-                eprintln!("error: {e}");
+                eprintln!("{}", neel_search::term::err(&format!("error: {e}")));
+                eprintln!(
+                    "{}",
+                    neel_search::term::err(&format!(
+                        "{} — {}",
+                        neel_search::term::rule_code(neel_search::rulecode::PROVIDERS_FAILED),
+                        neel_search::rulecode::describe(neel_search::rulecode::PROVIDERS_FAILED)
+                    ))
+                );
                 std::process::exit(1);
             }
         }
@@ -329,10 +352,14 @@ fn cli_mode(args: Vec<String>) {
                     neel_search::diskcache::path().display()
                 ),
                 Err(e) => {
-                    eprintln!("error: {e}");
+                    eprintln!("{}", neel_search::term::err(&format!("error: {e}")));
                     std::process::exit(1);
                 }
             }
+        }
+        "rules" => {
+            words.remove(0);
+            cli_rules();
         }
         "stats" => {
             words.remove(0);
@@ -386,9 +413,26 @@ fn cli_mode(args: Vec<String>) {
     }
 }
 
+/// Rule code for a missing/empty `q` parameter (missing = 4000,
+/// present-but-empty = 4001).
+fn q_err_code(params: &HashMap<String, String>) -> (u32, &'static str) {
+    if params.contains_key("q") {
+        (
+            neel_search::rulecode::EMPTY_QUERY,
+            "empty query — provide ?q=<something to search>",
+        )
+    } else {
+        (
+            neel_search::rulecode::BAD_REQUEST,
+            "missing required parameter 'q'",
+        )
+    }
+}
+
 /// The /stats payload, shared by the HTTP endpoint and `neel-search stats`.
 fn stats_json() -> serde_json::Value {
     serde_json::json!({
+        "rule_code": neel_search::rulecode::WORKING,
         "uptime_seconds": started().elapsed().as_secs(),
         "requests": stats::REQUESTS.load(Ordering::Relaxed),
         "searches": stats::SEARCHES.load(Ordering::Relaxed),
@@ -430,19 +474,43 @@ fn cli_doctor(live: bool) {
         std::env::var("NEEL_DISK_CACHE_MB").unwrap_or_else(|_| "16".into()),
     );
 
+    // Device memory peek — the YELLOW class (rule code 6001).
+    match neel_search::device::low_memory(None) {
+        Some(true) => println!(
+            "  {} {}",
+            neel_search::term::warn("[NEEL] device:"),
+            neel_search::term::warn(
+                "low available memory — rule_code 6001 (consider closing other apps)"
+            ),
+        ),
+        Some(false) => println!(
+            "  {} {}",
+            neel_search::term::ok("[Neel] device:"),
+            neel_search::term::ok("memory OK (rule_code 1299)")
+        ),
+        None => {
+            println!("  device:      memory unknown (no readable /proc/meminfo — not guessed)")
+        }
+    }
+
     // Disk cache file sanity: exists? size? parent writable?
     let dc = neel_search::diskcache::path();
+    let w_s = if writable(&dc) {
+        neel_search::term::ok("true")
+    } else {
+        neel_search::term::err("false")
+    };
     match std::fs::metadata(&dc) {
         Ok(m) => println!(
             "  diskcache:   {} at {} (writable: {})",
             fmt_bytes(m.len()),
             dc.display(),
-            writable(&dc)
+            w_s
         ),
         Err(_) => println!(
             "  diskcache:   no store yet at {} (created on first search; parent writable: {})",
             dc.display(),
-            writable(&dc)
+            w_s
         ),
     }
 
@@ -500,7 +568,10 @@ fn cli_doctor(live: bool) {
             serde_json::to_string(&neel_search::breaker::status()).unwrap()
         );
     }
-    println!("doctor done — no fabricated results above; every line measured.");
+    println!(
+        "{}",
+        neel_search::term::ok("doctor done — no fabricated results above; every line measured.")
+    );
 }
 
 /// Can we create/write a file next to `p`? (best-effort, honest bool)
@@ -528,6 +599,30 @@ fn fmt_bytes(n: u64) -> String {
     } else {
         format!("{n} B")
     }
+}
+
+/// `neel-search rules` — the rule-code table, colored by class:
+/// BLUE = working, YELLOW = device attention, RED = error.
+fn cli_rules() {
+    println!(
+        "{}",
+        neel_search::term::ok("NeelSearchEngine Rule Codes (NEELRC) — full doc: rulecode.md")
+    );
+    println!();
+    for (code, meaning, http, cls) in neel_search::rulecode::table() {
+        let line = format!("{code:>5}   HTTP {http}   {meaning}");
+        let painted = match cls {
+            "blue" => neel_search::term::ok(&line),
+            "yellow" => neel_search::term::warn(&line),
+            _ => neel_search::term::err(&line),
+        };
+        println!("{painted}");
+    }
+    println!();
+    println!(
+        "{}",
+        neel_search::term::dim("blue = fine · yellow = device problem · red = error (NEEL_COLOR/NO_COLOR control colors)")
+    );
 }
 
 /// `neel-search watch` — poll a query over time, report what changed.
@@ -570,11 +665,14 @@ fn cli_watch(query: &str, interval: Option<u64>, times: Option<u32>, as_json: bo
                 };
                 if !as_json {
                     println!(
-                        "[poll {n}/{times}] {} results | +{} new, -{} gone (kept {})",
-                        outcome.results.len(),
-                        delta.added.len(),
-                        delta.removed.len(),
-                        delta.kept
+                        "{}",
+                        neel_search::term::ok(&format!(
+                            "[poll {n}/{times}] {} results | +{} new, -{} gone (kept {})",
+                            outcome.results.len(),
+                            delta.added.len(),
+                            delta.removed.len(),
+                            delta.kept
+                        ))
                     );
                     for x in &delta.added {
                         println!("  + {} | {}", x.title, x.url);
@@ -596,7 +694,10 @@ fn cli_watch(query: &str, interval: Option<u64>, times: Option<u32>, as_json: bo
             }
             Err(e) => {
                 if !as_json {
-                    println!("[poll {n}/{times}] error: {e}");
+                    println!(
+                        "{}",
+                        neel_search::term::err(&format!("[poll {n}/{times}] error: {e}"))
+                    );
                 }
                 records.push(neel_search::watch::PollRecord {
                     poll: n as usize,
@@ -616,7 +717,12 @@ fn cli_watch(query: &str, interval: Option<u64>, times: Option<u32>, as_json: bo
         println!("{}", serde_json::to_string_pretty(&report).unwrap());
     }
     if all_failed {
-        eprintln!("watch: every poll failed — nothing to report (no fabricated results)");
+        eprintln!(
+            "{}",
+            neel_search::term::err(
+                "watch: every poll failed — nothing to report (no fabricated results)"
+            )
+        );
         std::process::exit(1);
     }
 }
@@ -688,7 +794,10 @@ fn server_mode() {
         }
     };
 
-    println!("⚡ NeelSearchEngine listening on http://{addr}");
+    println!(
+        "{}",
+        neel_search::term::ok(&format!("⚡ NeelSearchEngine listening on http://{addr}"))
+    );
     println!(
         "   AI answers: {}",
         if neel_search::ai::is_configured() {
@@ -715,7 +824,7 @@ fn server_mode() {
         neel_search::search::http_retries(),
         neel_search::search::http_max_redirects(),
     );
-    println!("   Endpoints: / · /search?q= · /api/search?q=[&deep=N&limit=N] · /page?url= · /research?q=[&pages=&chars=&format=] · /suggest?q= · /stats · /health · /schema[?name=] · /download.md");
+    println!("   Endpoints: / · /search?q= · /api/search?q=[&deep=N&limit=N] · /page?url= · /research?q=[&pages=&chars=&format=] · /suggest?q= · /stats · /health · /schema[?name=] · /rules · /download.md");
 
     for request in server.incoming_requests() {
         std::thread::spawn(move || handle(request));
@@ -794,11 +903,27 @@ fn handle(request: tiny_http::Request) {
             JSON,
             serde_json::json!({
                 "status": "ok",
+                "rule_code": neel_search::rulecode::WORKING,
                 "version": env!("CARGO_PKG_VERSION"),
                 "ai_enabled": neel_search::ai::is_configured()
             })
             .to_string(),
         ),
+        "/rules" => {
+            let v = serde_json::json!({
+                "rule_code": neel_search::rulecode::WORKING,
+                "rule_codes": neel_search::rulecode::table()
+                    .iter()
+                    .map(|(code, meaning, http, color)| serde_json::json!({
+                        "code": code,
+                        "meaning": meaning,
+                        "http": http,
+                        "color": color,
+                    }))
+                    .collect::<Vec<_>>(),
+            });
+            respond(request, 200, JSON, v.to_string());
+        }
         "/stats" => {
             respond(request, 200, JSON, stats_json().to_string());
         }
@@ -814,10 +939,13 @@ fn handle(request: tiny_http::Request) {
                             request,
                             404,
                             JSON,
-                            json_err(&format!(
-                                "unknown schema '{name}' — available: {}",
-                                neel_search::schema::NAMES.join(", ")
-                            )),
+                            json_err_rc(
+                                neel_search::rulecode::NOT_FOUND,
+                                &format!(
+                                    "unknown schema '{name}' — available: {}",
+                                    neel_search::schema::NAMES.join(", ")
+                                ),
+                            ),
                         );
                         return;
                     }
@@ -827,12 +955,8 @@ fn handle(request: tiny_http::Request) {
         }
         "/suggest" => {
             if q.is_empty() {
-                respond(
-                    request,
-                    400,
-                    JSON,
-                    json_err("missing required parameter 'q'"),
-                );
+                let (code, msg) = q_err_code(&params);
+                respond(request, 400, JSON, json_err_rc(code, msg));
                 return;
             }
             let suggestions = neel_search::search::suggest(neel_search::search::agent(), &q);
@@ -856,12 +980,8 @@ fn handle(request: tiny_http::Request) {
         }
         "/api/search" => {
             if q.is_empty() {
-                respond(
-                    request,
-                    400,
-                    JSON,
-                    json_err("missing required parameter 'q'"),
-                );
+                let (code, msg) = q_err_code(&params);
+                respond(request, 400, JSON, json_err_rc(code, msg));
                 return;
             }
             let engine = match param_usize(&params, "limit") {
@@ -877,9 +997,19 @@ fn handle(request: tiny_http::Request) {
             match outcome {
                 Ok(resp) => match serde_json::to_string(&resp) {
                     Ok(body) => respond(request, 200, JSON, body),
-                    Err(e) => respond(request, 500, JSON, json_err(&e.to_string())),
+                    Err(e) => respond(
+                        request,
+                        500,
+                        JSON,
+                        json_err_rc(neel_search::rulecode::INTERNAL, &e.to_string()),
+                    ),
                 },
-                Err(e) => respond(request, 502, JSON, json_err(&e)),
+                Err(e) => respond(
+                    request,
+                    502,
+                    JSON,
+                    json_err_rc(neel_search::rulecode::PROVIDERS_FAILED, &e),
+                ),
             }
         }
         "/page" => {
@@ -889,17 +1019,52 @@ fn handle(request: tiny_http::Request) {
                     request,
                     400,
                     JSON,
-                    json_err("missing required parameter 'url'"),
+                    json_err_rc(
+                        neel_search::rulecode::BAD_REQUEST,
+                        "missing required parameter 'url'",
+                    ),
                 );
                 return;
             }
             match NeelSearchEngine::new().page(&target) {
                 Ok(page) => match serde_json::to_value(&page) {
                     Ok(v) => respond(request, 200, JSON, v.to_string()),
-                    Err(e) => respond(request, 500, JSON, json_err(&e.to_string())),
+                    Err(e) => respond(
+                        request,
+                        500,
+                        JSON,
+                        json_err_rc(neel_search::rulecode::INTERNAL, &e.to_string()),
+                    ),
                 },
-                Err(e) if e.starts_with("invalid URL") => respond(request, 400, JSON, json_err(&e)),
-                Err(e) => respond(request, 502, JSON, json_err(&e)),
+                Err(e) if e.starts_with("invalid URL") => respond(
+                    request,
+                    400,
+                    JSON,
+                    json_err_rc(neel_search::rulecode::BAD_REQUEST, &e),
+                ),
+                // The target website is GONE (DNS failure / connection
+                // refused): the honest, human answer is "transferred or
+                // stopped" — rule code 4004, HTTP 404 class.
+                Err(e) if neel_search::search::is_target_gone_text(&e) => {
+                    let friendly = neel_search::search::target_gone_message(&target);
+                    respond(
+                        request,
+                        404,
+                        JSON,
+                        serde_json::json!({
+                            "error": friendly,
+                            "rule_code": neel_search::rulecode::TARGET_GONE,
+                            "detail": e,
+                        })
+                        .to_string(),
+                    )
+                }
+                Err(e) => respond(
+                    request,
+                    502,
+                    JSON,
+                    json_err_rc(neel_search::rulecode::FETCH_FAILED, &e),
+                ),
             }
         }
         "/research" => {
@@ -933,12 +1098,22 @@ fn handle(request: tiny_http::Request) {
             if format == "md" {
                 match neel_search::research::research_markdown(&topic, &opts) {
                     Ok(md) => respond(request, 200, "text/markdown; charset=utf-8", md),
-                    Err(e) => respond(request, 502, JSON, json_err(&e)),
+                    Err(e) => respond(
+                        request,
+                        502,
+                        JSON,
+                        json_err_rc(neel_search::rulecode::PROVIDERS_FAILED, &e),
+                    ),
                 }
             } else {
                 match neel_search::research::research_json(&topic, &opts) {
                     Ok(report) => respond(request, 200, JSON, report.to_string()),
-                    Err(e) => respond(request, 502, JSON, json_err(&e)),
+                    Err(e) => respond(
+                        request,
+                        502,
+                        JSON,
+                        json_err_rc(neel_search::rulecode::PROVIDERS_FAILED, &e),
+                    ),
                 }
             }
         }
@@ -961,6 +1136,11 @@ fn param_usize(params: &HashMap<String, String>, key: &str) -> usize {
 
 fn json_err(msg: &str) -> String {
     serde_json::json!({ "error": msg }).to_string()
+}
+
+/// Error envelope WITH its rule code (NEELRC) — see rulecode.md.
+fn json_err_rc(code: u32, msg: &str) -> String {
+    serde_json::json!({ "error": msg, "rule_code": code }).to_string()
 }
 
 /// Returns (results, optional AI answer + provider label, optional error).

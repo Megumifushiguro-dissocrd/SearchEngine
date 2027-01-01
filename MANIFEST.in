@@ -4,6 +4,7 @@ include README.md
 include before.md
 include after.md
 include table.md
+include rulecode.md
 include TUTORIAL.md
 include SETUP.md
 include AFK.md

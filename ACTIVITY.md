@@ -1243,3 +1243,47 @@ nothing padded (honest count below).
   flight_coalesced / providers / breakers; `.doctor()` honest text;
   `.history()` / `.clear_cache()` ok; LIVE search via the bundled binary:
   15 results, bing-rss/duckduckgo-lite/wikipedia all `ok`.
+
+## Session 21 — 0.3.0 "the insane update": rule codes, colors, dead-site honesty (2027-01-01)
+
+User ask (one giant message): rule codes ("If working prints 1299 code /
+If not working then 404 or 400"), dead-website message ("The server might
+be transferred or server might be stop"), rulecode.md, more for
+KittenBridge + MultiShard (MultiShard = splitting tasks too big for one
+shard at slightly-more-resources cost), terminal colors (blue fine /
+yellow device / red error) with `[Neel] Shard ID:` lines, docs compared
+across v0.2.8/v0.2.9/v0.3.0. Said "0.2.10" first, then "0.3.0 + insane" —
+went with **0.3.0** (proper minor bump). Decided everything else alone.
+
+### Shipped
+- **NEELRC rule codes** (`src/rulecode.rs`): 1299 = working on EVERY
+  response; 4000/4001/4004/4040/5000/5001/5002/5020 failures; 6001
+  device-strained. `neel-search rules` + `GET /rules` + 10th schema.
+- **Dead-site honesty**: DNS-gone/refused → 404 + 4004 + "The server might
+  be transferred or the server might be stopped" + raw detail. Live-
+  verified against a dead domain.
+- **Terminal colors** (`src/term.rs`): blue/yellow/red contract, auto in
+  real terminals, NEEL_COLOR/NO_COLOR control; stderr status lines keep
+  stdout JSON pure. Doctor gets a 🟡 device line via `src/device.rs`
+  (/proc/meminfo peek, honest "unknown" when unreadable).
+- **MultiShard**: `[Neel] Shard ID:` lines (Rust bin + Python
+  `shard_report()`), plan() note now states the split-for-more-tasks /
+  slightly-more-resources purpose, merge reports carry rule_code.
+- **KittenBridge**: rule_code on ask()/handle_request//health (1299/5002/
+  5020/4000/4001/5000), blue serving line.
+- **Docs**: rulecode.md NEW; after.md restructured (v0.3.0 state + D41–D56
+  log); table.md rewritten as 3-way comparison (v0.2.8/v0.2.9/v0.3.0);
+  before.md baseline note; README/download.md updated.
+
+### Verified
+- Rust: 112 tests green (101 lib +12 rulecode/term/device, 10 e2e, 1 doc).
+- Python: 73 green (live schema test expects 10 schemas).
+- Live smoke: /health 1299; missing q → 4000; empty q → 4001; dead site →
+  404+4004+friendly message; /rules all 10 codes; `rules` CLI colored;
+  search stderr blue "rule_code 1299 — working: 15 results in 0.88s";
+  doctor device line; multishard `[Neel] Shard ID: alpha/beta` blue;
+  KittenBridge --ask rule_code 1299.
+
+### Release
+- 0.3.0 bump + tag next; CI → PyPI → fresh-venv verification → ACTIVITY
+  final note.

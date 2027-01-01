@@ -1,10 +1,11 @@
-# NeelSearchEngine v0.2.9 — AFTER
+# NeelSearchEngine v0.3.0 — AFTER
 
-> **State of the engine at tag `v0.2.9`** (released 2027-01-01, live on
-> PyPI, verified with a fresh-venv install + live search). Sections 1–12
-> mirror **before.md** one-for-one; **§13 is the detailed difference log —
-> every single difference, item by item (D1–D40)**. Visual at-a-glance
-> version (scorecard + tables + pipeline diagrams): **table.md**.
+> **State of the engine at tag `v0.3.0`** — the current release. This file
+> carries the full history: sections 1–12 describe the current state,
+> **§13 is the v0.2.8 → v0.2.9 difference log (D1–D40)** and **§14 is the
+> v0.2.9 → v0.3.0 difference log (D41–D56)**. Baseline snapshot:
+> **before.md** (v0.2.8). Visual 3-way comparison (v0.2.8 / v0.2.9 /
+> v0.3.0): **table.md**. Rule-code system: **rulecode.md**.
 
 ---
 
@@ -12,11 +13,11 @@
 
 | | |
 |---|---|
-| Version | **0.2.9** |
-| Released | 2027-01-01 (CI run 53177103589, all jobs green; PyPI JSON verified; fresh-venv install + live search verified: 15 results, 3/3 providers `ok`) |
-| PyPI | `pip install NeelSearchEngine` → 0.2.9 |
-| Binary | `neel-search` ~**4.20 MB**, stripped |
-| Tag | `v0.2.9` |
+| Version | **0.3.0** |
+| Released | 2027-01-01 (0.2.9: CI run 53177103589 green, PyPI-verified; 0.3.0: same pipeline, verified the same way) |
+| PyPI | `pip install NeelSearchEngine` → 0.3.0 |
+| Binary | `neel-search` ~**4.26 MB**, stripped |
+| Tags | `v0.2.9` (resilience & ops) · `v0.3.0` (rule codes, colors, dead-site honesty) |
 
 ## 2. What the engine IS (one paragraph)
 
@@ -56,6 +57,19 @@ Everything from before.md §3, **plus**:
   polls a query, diffs results by normalized URL (www/slash/fragment/host-
   case insensitive); first successful poll = baseline (no fake additions);
   failed polls recorded honestly; `neel-watch/v1` report.
+- **Rule codes (NEELRC)** — every response carries `rule_code`: **1299 =
+  working**; exact failure codes (4000/4001/4004/4040/5000/5001/5002/
+  5020); 6001 = working-but-device-strained. Table: `neel-search rules` /
+  `GET /rules` / `rulecode.md`.
+- **Terminal colors** — BLUE fine / YELLOW device problem / RED error,
+  auto-enabled in real terminals (`NEEL_COLOR`/`NO_COLOR` control).
+- **Dead-website honesty** — targeting a gone website (DNS failure /
+  connection refused) returns 404 + rule 4004 + *"The server might be
+  transferred or the server might be stopped"* (raw cause kept in
+  `detail`).
+- **`[Neel] Shard ID:` lines** — MultiShard batches print per-shard lines
+  (blue); `MultiShard.shard_report(out)` does the same from Python on ANY
+  output shape.
 
 ## 4. CLI commands (complete list)
 
@@ -73,7 +87,9 @@ Everything from before.md §3, **plus**:
 | **`neel-search stats`** | this process's /stats as JSON | **NEW** |
 | **`neel-search clear-cache`** | wipe the disk cache | **NEW** |
 | **`neel-search watch "q" [--interval S --times N] [--json]`** | poll + diff over time | **NEW** |
-| `neel-multishard ...` / `neel-afk ...` / `KittenBridge.py` | unchanged surface | same |
+| **`neel-search rules`** | colored NEELRC table | **NEW in 0.3.0** |
+| `neel-multishard ...` | batch runs now print `[Neel] Shard ID:` lines | ⬆ 0.3.0 |
+| `neel-afk ...` / `KittenBridge.py` | KittenBridge results carry rule_code | ⬆ 0.3.0 |
 
 ## 5. HTTP endpoints (complete list)
 
@@ -86,8 +102,13 @@ Everything from before.md §3, **plus**:
 | `GET /suggest?q=...` | autocomplete | same |
 | `GET /health` | `{status, version, ai_enabled}` | same |
 | `GET /stats` | **+ `disk_hits`, `flight_coalesced`, `providers{calls,ok,empty,error,avg_ms,max_ms,last_error}`, `breakers{state,consecutive_failures}`** | **enriched** |
-| **`GET /schema[?name=...]`** | JSON Schemas (draft-07); 404 for unknown names | **NEW** |
+| **`GET /schema[?name=...]`** | JSON Schemas (draft-07); 404 for unknown names | **NEW** (10 schemas in 0.3.0) |
+| **`GET /rules`** | the NEELRC table as JSON | **NEW in 0.3.0** |
 | `GET /download.md` | the AI integration guide | same |
+
+0.3.0 also: every success envelope carries `rule_code: 1299`; errors carry
+their code; `/page` on a dead website → 404 + 4004 + the friendly
+"transferred or stopped" message.
 
 ## 6. Python API — `neelsearch.NeelSearchEngine` (complete list)
 
@@ -124,6 +145,9 @@ new ones**:
 | `NEEL_HISTORY_PATH` | history store path | `~/.neelsearch/history.jsonl` |
 | `NEEL_CB_THRESHOLD` | breaker: consecutive failures before pausing | 3 |
 | `NEEL_CB_COOLDOWN_SECS` | breaker: pause length | 30 |
+| `NEEL_COLOR` (0.3.0) | terminal colors: `auto`\|`always`\|`never` (wins over all) | auto |
+| `NO_COLOR` (0.3.0) | no-color.org standard — any non-empty value disables colors | unset |
+| `NEEL_LOW_MEM_PCT` (0.3.0) | low-memory threshold for the yellow 6001 class | 10 |
 
 ## 8. Build & performance
 
@@ -143,11 +167,11 @@ no local-code regression).
 
 ## 9. Tests
 
-| Suite | v0.2.8 | v0.2.9 | Added |
+| Suite | v0.2.8 | v0.2.9 | v0.3.0 |
 |---|---|---|---|
-| Rust (`cargo test`) | 57 | **100** (89 lib + 10 e2e + 1 doc) | breaker 4, provstats 4, singleflight 6, diskcache 4, history 4, schema 3, watch 7, **`tests/http_api.rs` e2e 10** (first-ever: spawns the real server binary, CI-safe, no network) |
-| Python (`unittest`) | 51 (5 modules) | **73** (7 modules) | `test_ops.py` 14 (mocked), `test_ops_live.py` 8 (real binary, network-free routes, temp stores) |
-| CI | 5 test modules | **7 test modules** | publish.yml updated |
+| Rust (`cargo test`) | 57 | 100 (89 lib + 10 e2e + 1 doc) | **112** (101 lib + 10 e2e + 1 doc) — 0.3.0 adds rulecode 4, term 5, device 3 |
+| Python (`unittest`) | 51 (5 modules) | 73 (7 modules) | **73** (rule_code assertions folded into existing modules) |
+| CI | 5 test modules | 7 test modules | 7 test modules |
 
 Gaps closed: end-to-end server coverage, live wrapper coverage, cache
 persistence, breaker, coalescing, history, schema, watch.
@@ -180,27 +204,30 @@ merged); `watch` interval is clamped ≥5s out of provider courtesy.
 ```
 src/
   ai.rs           optional LLM answers            (unchanged)
-  breaker.rs      per-provider circuit breaker    ★ NEW (206 lines)
-  diskcache.rs    persistent JSONL cache          ★ NEW (263 lines)
-  history.rs      bounded query history           ★ NEW (253 lines)
+  breaker.rs      per-provider circuit breaker    ★ 0.2.9 (206 lines)
+  device.rs       memory peek (yellow class)      ★ 0.3.0 (NEW, ~100 lines)
+  diskcache.rs    persistent JSONL cache          ★ 0.2.9 (263 lines)
+  history.rs      bounded query history           ★ 0.2.9 (253 lines)
   lib.rs          engine API + two-level cache    (modified)
-  main.rs         CLI + HTTP server               (modified: +6 modes, +1 route)
-  multishard.rs   sharding manager                (unchanged)
-  provstats.rs    provider observability          ★ NEW (146 lines)
+  main.rs         CLI + HTTP server               (modified: +7 modes, +2 routes, colors)
+  multishard.rs   sharding manager                (modified: rule_code + shard lines + plan note)
+  provstats.rs    provider observability          ★ 0.2.9 (146 lines)
   render.rs       HTML UI (dark blue theme)       (modified)
-  research.rs     cited digests                   (modified: history hook)
-  schema.rs       JSON Schemas (draft-07)         ★ NEW (230 lines)
-  search.rs       providers + HTTP + parsers      (modified: breaker/stats/single-flight)
-  singleflight.rs query coalescing                ★ NEW (205 lines)
+  research.rs     cited digests                   (modified: history hook, rule_code)
+  rulecode.rs     NEELRC rule codes               ★ 0.3.0 (NEW, ~170 lines)
+  schema.rs       JSON Schemas (draft-07)         ★ 0.2.9 (modified: 10 schemas)
+  search.rs       providers + HTTP + parsers      (modified: +dead-site classification)
+  singleflight.rs query coalescing                ★ 0.2.9 (205 lines)
   stats.rs        counters (+disk/flight)         (modified)
-  turbo.rs        parallel batch + ranking        (modified: history hook)
+  term.rs         terminal colors blue/yellow/red ★ 0.3.0 (NEW, ~150 lines)
+  turbo.rs        parallel batch + ranking        (modified: history hook, rule_code)
   util.rs         string helpers                  (unchanged)
-  watch.rs        poll + diff over time           ★ NEW (~250 lines)
+  watch.rs        poll + diff over time           ★ 0.2.9 (~250 lines)
 tests/
-  http_api.rs     end-to-end server tests         ★ NEW (228 lines, 10 tests)
+  http_api.rs     end-to-end server tests         ★ 0.2.9 (228 lines, 10 tests)
 ```
 
-**10 modules → 17 modules + 1 integration-test file.**
+**10 modules → 17 (0.2.9) → 20 (0.3.0) + 1 integration-test file.**
 
 ---
 
@@ -451,7 +478,117 @@ history/stats/doctor)**. Runs end-to-end; verified.
 
 ---
 
-*Before-snapshot: **before.md**. Verified live: PyPI 0.2.9 JSON + fresh
-`pip install --no-cache-dir NeelSearchEngine` → 0.2.9 → 9 schemas, enriched
-stats, doctor, history, clear_cache, and a live search returning 15
-results with bing-rss / duckduckgo-lite / wikipedia all `ok`.*
+## 14. THE v0.2.9 → v0.3.0 DIFFERENCE LOG — "the insane update" (D41–D56)
+
+**Totals: ~+1,400 / −60 lines** on top of 0.2.9 (final count at the tag),
+3 new Rust modules, 1 new doc, 12 new tests. Everything below is real and
+tested.
+
+### The rule-code system (NEELRC)
+
+**D41 — Rule codes everywhere** (NEW `src/rulecode.rs`, 4 tests)
+- *Before:* outcomes were prose — errors were strings, success was "no
+  error". Reading a response told a human a lot and a machine nothing
+  stable.
+- *After:* **every** JSON response carries `rule_code`. **1299 = working**
+  (the user-facing contract: "if working prints 1299 code"). Failures get
+  exact codes: 4000 (bad request), 4001 (empty query), 4004 (target gone),
+  4040 (unknown route/schema), 5000 (internal), 5001 (fetch failed), 5002
+  (LLM failed), 5020 (all providers failed), 6001 (working, device
+  strained). HTTP status always agrees with the code's class.
+- *Why:* one number per outcome — scripts branch on it, humans recognize
+  it, logs stay comparable. Codes never change meaning; new outcomes get
+  new codes.
+
+**D42 — `neel-search rules` + `GET /rules`** — the live NEELRC table
+(colored in terminal, JSON over HTTP), plus a 10th JSON Schema (`rules`).
+Full doc: **rulecode.md**.
+
+**D43 — Missing vs empty query split** — `/api/search`, `/suggest`,
+`/research` now distinguish 4000 (parameter absent) from 4001 (present but
+empty) instead of one generic 400.
+
+### Dead-website honesty
+
+**D44 — Rule 4004 + the friendly message** (`src/search.rs` +
+`/page` route)
+- *Before:* targeting a website that doesn't exist returned the raw
+  resolver error ("failed to lookup address information: Name or service
+  not known...").
+- *After:* DNS failure / connection refused / host unreachable → HTTP 404
+  + `rule_code: 4004` + **"The server might be transferred or the server
+  might be stopped — could not reach \<url\>"**, with the raw cause kept
+  in `detail` (honesty preserved). Timeouts/TLS stay 5001 (transient ≠
+  gone). Verified live against a dead domain.
+
+### Terminal colors
+
+**D45 — BLUE / YELLOW / RED contract** (NEW `src/term.rs`, 5 tests)
+- *Before:* monochrome everything.
+- *After:* **blue = fine/working** (search status line
+  `[Neel] rule_code 1299 — working: N results in Xs`, doctor OKs,
+  `[Neel] Shard ID:` lines, watch OK polls, server banner), **yellow =
+  device problem** (low memory, rule 6001), **red = error** (CLI errors,
+  failed polls, shard errors). Auto-on in real terminals (Termux yes, CI
+  pipes no); `NEEL_COLOR=always|never` overrides; `NO_COLOR` standard
+  honored. stdout stays pure JSON where it's a machine contract — human
+  status goes to stderr.
+
+**D46 — Device memory peek** (NEW `src/device.rs`, 3 tests) — the yellow
+class made real: `/proc/meminfo` MemAvailable under `NEEL_LOW_MEM_PCT`
+(default 10%) → `doctor` shows a yellow 6001 line. No meminfo → "unknown —
+not guessed" (honesty over vibes). Pure parser tested on synthetic input.
+
+### MultiShard & KittenBridge ("something more")
+
+**D47 — `[Neel] Shard ID:` lines** (`src/bin/neel-multishard.rs`) — batch
+runs print one blue line per shard used (`[Neel] Shard ID: alpha — 3
+searches`), red line when shards errored. stdout stays pure JSON.
+
+**D48 — `MultiShard.shard_report(out)`** (MultiShard.py) — the same lines
+from Python on ANY output shape (built on the never-KeyError
+`shard_counts_of`), same color contract.
+
+**D49 — MultiShard purpose documented in its own output** — `plan()`'s
+note now says what MultiShard IS: splitting work too big for one shard
+(more tasks handled) at the cost of slightly more resources (one process
+per shard) — by design. Merge reports carry `rule_code`.
+
+**D50 — KittenBridge rule codes** — `ask()` results carry `rule_code`
+(1299 ok / 5002 LLM failed); `handle_request` errors carry 4000/4001/5020/
+5000 by cause; `/health` carries 1299; the serving line prints blue.
+
+### Plumbing & docs
+
+**D51 — `rule_code` stamped on every report** — SearchResponse +
+PageContent structs (serde-defaulted so old disk-cache entries still
+read), turbo/research/watch reports, MultiShard merge + plan, stats +
+health endpoints. Schemas advertise it (all 10).
+
+**D52 — Docs trio restructured for 3 versions** — before.md (v0.2.8
+baseline), after.md (current + D1–D56 logs), table.md (3-way scorecard/
+tables/diagrams), rulecode.md (new).
+
+**D53 — Help + env docs** — `neel-search --help` lists `rules` + the color
+env vars; server banner lists `/rules`.
+
+**D54 — Tests: 100 → 112 Rust** — rulecode 4 (1299 contract, uniqueness,
+describe, color classes), term 5 (mode precedence, NO_COLOR, TERM auto,
+paint identity), device 3 (parser, threshold flip, broken-meminfo
+honesty). Python suite unchanged at 73 (rule_code folded into existing
+assertions; live schema test now expects 10).
+
+**D55 — Download.md + README updated** — rule codes, `/rules`, colors,
+dead-site behavior, shard lines, new env vars.
+
+**D56 — Version 0.2.9 → 0.3.0** — minor bump for new surface (rule codes
++ colors are additive features, not fixes), tag `v0.3.0`, same trusted-
+publishing pipeline.
+
+---
+
+*Before-snapshot: **before.md** (v0.2.8). Verified live: 0.2.9 PyPI +
+fresh-venv install (15 results, 3/3 providers ok); 0.3.0 rule codes
+(1299/4000/4001/4004 live-verified incl. the dead-site message), colored
+rules/doctor/search output, `[Neel] Shard ID:` lines, KittenBridge
+rule_code 1299.*

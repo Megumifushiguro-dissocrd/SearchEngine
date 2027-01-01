@@ -35,6 +35,8 @@ pub struct SearchResult {
 
 #[derive(Clone, Serialize)]
 pub struct PageContent {
+    /// Rule code (NEELRC): 1299 = working.
+    pub rule_code: u32,
     pub url: String,
     pub title: String,
     pub text: String,
@@ -741,6 +743,29 @@ pub fn dedupe_key(url: &str) -> String {
 
 /// Fetch any page and return its readable text (scripts/styles stripped).
 /// Subject to the MAX_PAGE_BYTES safety cap; `truncated` reports when hit.
+/// True when an error string indicates the TARGET's host is gone (DNS
+/// failure, connection refused, host/network unreachable) — as opposed to
+/// a local or transient problem. Used to give rule code 4004 + the
+/// friendly "transferred or stopped" message instead of a raw fetch error.
+pub fn is_target_gone_text(err: &str) -> bool {
+    let l = err.to_ascii_lowercase();
+    l.contains("dns")
+        || l.contains("could not resolve")
+        || l.contains("name resolved")
+        || l.contains("nodename nor servname")
+        || l.contains("connection refused")
+        || l.contains("host unreachable")
+        || l.contains("network is unreachable")
+        || l.contains("no route to host")
+}
+
+/// The user-friendly explanation for a gone target (rule code 4004).
+pub fn target_gone_message(url: &str) -> String {
+    format!(
+        "The server might be transferred or the server might be stopped — could not reach {url}"
+    )
+}
+
 pub fn fetch_page(agent: &ureq::Agent, url: &str) -> Result<PageContent, String> {
     let url = url.trim();
     if !is_valid_http_url(url) {
@@ -769,6 +794,7 @@ pub fn fetch_page(agent: &ureq::Agent, url: &str) -> Result<PageContent, String>
 
     let text = readable_text(extract_body(&body).unwrap_or(&body));
     Ok(PageContent {
+        rule_code: crate::rulecode::WORKING,
         url: final_url,
         title,
         text,

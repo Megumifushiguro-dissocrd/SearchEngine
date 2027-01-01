@@ -31,6 +31,10 @@ why in the `providers` map, and never fabricates results.
 - 🤖 **On-device LLM** — run Ollama/llama.cpp/LM Studio locally and wire it to `neel-search`, `SearchAfk`, and `MultiShard`; no paid key required (see [SETUP.md](SETUP.md))
 - 📊 **Load & resource benchmark** — `neel_afk.py --benchmark` measures low-load vs high-load searching (CPU, memory, disk/storage, engine RSS/threads, latency) and saves `benchmark.json`
 - 📜 **Query history + ops tools** — bounded local history (`neel-search history`), `neel-search doctor` honest health report, `neel-search schema` JSON Schemas for every response type, `neel-search clear-cache`, and a richer `/stats` (per-provider latency, breaker states, disk hits)
+- 🔢 **Rule codes (NEELRC)** — every response carries `rule_code`: **1299 = working**; exact failure codes (4000/4001/4004/4040/5000/5001/5002/5020); 6001 = working-but-device-strained. Table: `neel-search rules` / `GET /rules` / [rulecode.md](rulecode.md)
+- 🎨 **Terminal colors** — 🔵 blue = fine · 🟡 yellow = device problem · 🔴 red = error; auto-on in real terminals (`NEEL_COLOR`/`NO_COLOR` control)
+- 💀 **Dead-website honesty** — targeting a gone website returns 404 + rule 4004 + *"The server might be transferred or the server might be stopped"* (raw cause kept in `detail`)
+- 🐱 **`[Neel] Shard ID:` lines** — MultiShard batches show per-shard activity (blue); `MultiShard.shard_report(out)` does the same from Python on any output shape
 - 🧩 **Every interface** — web UI, JSON API (CORS-open), native Rust CLI (`neel-search`, `neel-multishard`), Rust library, Python wrappers (`neelsearch`, `SearchEngine.SearchAfk`, `MultiShard` shim)
 - 🧪 **Unit tests** — `cargo test` (82) covers parsers, URL validation, dedupe, provider merge/reporting, breaker/single-flight/disk-cache/history/schema logic; Python `unittest` (65) covers the wrappers and services — all mocked, no network needed in CI
 - 🪶 **Tiny stack** — `tiny_http` + `ureq` + `scraper`, single stripped ~4.2 MB binary, no database; thin-LTO release profile keeps compiles fast without giving up runtime speed
@@ -102,6 +106,9 @@ cargo build --release
 | `NEEL_CACHE_MAX_ENTRIES` | Memory-cache entry cap (lower on tiny devices) | `512` |
 | `NEEL_HISTORY` / `NEEL_HISTORY_MAX` / `NEEL_HISTORY_PATH` | Query history recording / entry cap / store path | on / `500` / `~/.neelsearch/history.jsonl` |
 | `NEEL_CB_THRESHOLD` / `NEEL_CB_COOLDOWN_SECS` | Circuit breaker trip threshold / pause length | `3` / `30` |
+| `NEEL_COLOR` | Terminal colors: `auto`/`always`/`never` (overrides everything) | `auto` |
+| `NO_COLOR` | no-color.org standard — any non-empty value disables colors | unset |
+| `NEEL_LOW_MEM_PCT` | Low-available-memory threshold for the yellow rule 6001 | `10` |
 
 If no AI key is set, the engine still works — it just returns scraped results
 without the AI answer box.
@@ -118,6 +125,7 @@ without the AI answer box.
 | `GET /health` | `{status, version, ai_enabled}` |
 | `GET /stats` | `{uptime_seconds, requests, searches, cache_hits, disk_hits, flight_coalesced, providers{calls,avg_ms,...}, breakers{state,...}, ...}` |
 | `GET /schema[?name=...]` | JSON Schemas (draft-07) for every response type |
+| `GET /rules` | the NEELRC rule-code table (1299 = working) |
 
 All API responses are CORS-open (`Access-Control-Allow-Origin: *`) for easy
 browser/app use. Errors are JSON `{"error": "..."}` with appropriate status

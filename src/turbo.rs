@@ -280,6 +280,7 @@ pub fn aggregate(
     let wall_s = wall.as_secs_f64();
     json!({
         "schema": "neel-turbo/v1",
+        "rule_code": crate::rulecode::WORKING,
         "mode": "turbo",
         "queries_requested": requested,
         "queries_run": run,

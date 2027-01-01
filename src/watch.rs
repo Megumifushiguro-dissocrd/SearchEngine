@@ -83,6 +83,7 @@ pub fn build_report(
 ) -> Value {
     json!({
         "schema": "neel-watch/v1",
+        "rule_code": crate::rulecode::WORKING,
         "query": query,
         "interval_s": interval_s,
         "polls_requested": polls_requested,

@@ -895,6 +895,7 @@ impl MultiShard {
         let names = planned_pool_names(&existing, &named_names, pool_len);
         let waves = wave_plan(&qs, &names, cap);
         json!({
+            "rule_code": crate::rulecode::WORKING,
             "op": "plan",
             "queries_run": qs.len(),
             "skipped_empty": queries.len().saturating_sub(qs.len()),
@@ -903,7 +904,7 @@ impl MultiShard {
             "capacity_per_shard": cap,
             "wave_limit": (names.len() * cap).max(1),
             "waves": waves,
-            "note": "preview only — no searches executed; mirrors the native search_many dispatch",
+            "note": "preview only — no searches executed; mirrors the native search_many dispatch. MultiShard splits work too big for one shard: more shards = more tasks handled, at the cost of slightly more resources (one process per shard) — by design.",
         })
     }
 
@@ -1478,6 +1479,7 @@ fn merge_results(results: &[Value], queries: &[String]) -> Value {
         }
     }
     json!({
+        "rule_code": crate::rulecode::WORKING,
         "queries": queries,
         "count": merged.len(),
         "results": merged,

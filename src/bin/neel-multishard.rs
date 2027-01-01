@@ -301,11 +301,52 @@ fn main() -> ExitCode {
     match result {
         Ok(v) => {
             print_json(&v);
+            print_shard_lines(&v);
             ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!("ram limit reached: {e}");
             ExitCode::from(137)
+        }
+    }
+}
+
+/// Human-facing `[Neel] Shard ID:` lines on stderr (stdout stays pure
+/// JSON). BLUE = fine; RED = shard errors reported honestly.
+fn print_shard_lines(v: &serde_json::Value) {
+    use neel_search::term;
+    if let Some(obj) = v.get("shard_counts").and_then(|s| s.as_object()) {
+        for (name, count) in obj {
+            eprintln!(
+                "{}",
+                term::ok(&format!("[Neel] Shard ID: {name} — {count} searches"))
+            );
+        }
+    } else if let Some(arr) = v.as_array() {
+        // per-query blocks each carry a "shard" — list each once
+        let mut seen: Vec<String> = Vec::new();
+        for item in arr {
+            if let Some(s) = item.get("shard").and_then(|s| s.as_str()) {
+                if !seen.iter().any(|x| x == s) {
+                    seen.push(s.to_string());
+                }
+            }
+        }
+        for s in seen {
+            eprintln!("{}", term::ok(&format!("[Neel] Shard ID: {s}")));
+        }
+    } else if let Some(shard) = v.get("shard").and_then(|s| s.as_str()) {
+        eprintln!("{}", term::ok(&format!("[Neel] Shard ID: {shard}")));
+    }
+    if let Some(errs) = v.get("errors").and_then(|e| e.as_array()) {
+        if !errs.is_empty() {
+            eprintln!(
+                "{}",
+                term::err(&format!(
+                    "[Neel] {} shard error(s) — honest report, nothing fabricated",
+                    errs.len()
+                ))
+            );
         }
     }
 }

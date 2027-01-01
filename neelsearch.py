@@ -142,7 +142,7 @@ class NeelSearchEngine:
     def schema(self, name: str | None = None):
         """JSON Schemas (draft-07) for every response type the engine emits.
 
-        name=None -> {schema_name: schema} for all 9 schemas; otherwise a
+        name=None -> {schema_name: schema} for all 10 schemas; otherwise a
         single schema dict. Raises RuntimeError for unknown names (the CLI
         lists the available ones). Validate your integration's output
         instead of guessing field names.

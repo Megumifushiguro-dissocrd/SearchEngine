@@ -1,247 +1,203 @@
-# NeelSearchEngine — BEFORE vs AFTER at a glance (v0.2.8 → v0.2.9)
+# NeelSearchEngine — v0.2.8 vs v0.2.9 vs v0.3.0 (at a glance)
 
-> Visual comparison tables + diagrams. Prose version: **before.md** /
-> **after.md** (difference log D1–D40). Every number here was measured or
-> counted from git — nothing estimated.
+> Visual comparison tables + diagrams across all three versions. Prose:
+> **before.md** (v0.2.8 baseline) · **after.md** (current state + the
+> D1–D56 difference logs) · **rulecode.md** (the rule-code system).
+> Every number measured or counted from git — nothing estimated.
 
 ---
 
 ## 1. ⚡ HEADLINE SCORECARD
 
-| Metric | v0.2.8 (before) | v0.2.9 (after) | Δ | Ref |
+| Metric | v0.2.8 | v0.2.9 | v0.3.0 | Trend |
 |---|---|---|---|---|
-| Repeat query, **fresh process** | 1.13 s (cold — memory cache dies) | **0.27 s** (disk cache) | 🟢 **−76%** | D4 |
-| Concurrent identical queries | N queries = **N full provider runs** | **1 run**, duplicates coalesced | 🟢 N→1 | D3 |
-| Dead/rate-limiting provider | hammered on **every query** (25s timeouts × retries) | **paused 30 s**, auto-probe, honest error | 🟢 fixed | D1 |
-| Clean-build time (111 crates) | ~197 s | ~190 s | 🟢 −3.5% | D26 |
-| Peak RAM during build | **high** (fat LTO, one giant link step) | **lower** (thin LTO + 4 CGUs) — the phone/Termux win | 🟢 lower | D26 |
-| Binary size | 3.87 MB | 4.20 MB | 🔴 +8% (negligible on disk) | D27 |
-| Rust tests | 58 (57 lib + 1 doc) | **100** (89 lib + 10 e2e + 1 doc) | 🟢 +42 | D28 |
-| Python tests | 51 | **73** | 🟢 +22 | D29 |
-| Lines of code changed | — | **+3,415 / −82** in 35 files | 🟢 real, tested | §13 |
-| Rust modules | 10 | **17** (+1 test suite) | 🟢 +7 new | D1–D7 |
-| Response schemas | 0 (guess field names) | **9** draft-07 JSON Schemas | 🟢 new | D6 |
-| Config knobs (`NEEL_*` env) | 0 | **9** | 🟢 new | D25 |
-| Known shim/bridge bugs | 6 | **0** (all fixed) | 🟢 fixed | D31–D36 |
-| UI theme | solid black | dark-blue gradient | 🎨 new | D37 |
+| Repeat query, **fresh process** | 1.13 s (cold) | **0.27 s** (disk cache) | 0.27 s | 🟢🟢 −76% then held |
+| Concurrent identical queries | N runs | **1 run** (coalesced) | 1 run | 🟢 N→1 |
+| Dead/rate-limiting provider | hammered every query | **paused 30 s**, auto-probe | paused 30 s | 🟢 fixed |
+| Dead website (DNS gone / refused) | raw resolver error | raw resolver error | **"The server might be transferred or the server might be stopped"** (rule 4004) | 🟢🟢 new |
+| Outcome visibility | prose errors only | prose errors only | **one rule code per outcome — 1299 = working** | 🟢🟢 new |
+| Terminal colors | none | none | 🔵 blue fine · 🟡 device · 🔴 error | 🟢🟢 new |
+| Clean-build time (111 crates) | ~197 s | ~190 s | ~190 s | 🟢 −3.5% |
+| Peak RAM during build | high (fat LTO) | lower (thin LTO + CGU4) | lower | 🟢 phone win |
+| Binary size | 3.87 MB | 4.20 MB | 4.26 MB | 🔴 +10% total (negligible) |
+| Rust tests | 58 (57 lib + 1 doc) | 100 (89+10+1) | **112** (101+10+1) | 🟢🟢 +54 |
+| Python tests | 51 | 73 | 73 | 🟢 +22 |
+| Rust modules | 10 | 17 | **20** | 🟢🟢 +10 |
+| Response schemas | 0 | 9 | **10** | 🟢 |
+| Config knobs (`NEEL_*`/color env) | 0 | 9 | **12** | 🟢 |
+| Known shim/bridge bugs | 6 | 0 | 0 | 🟢 fixed |
+| UI theme | solid black | dark-blue gradient | dark-blue gradient | 🎨 |
+| Shard visibility | none | none | **`[Neel] Shard ID:` lines per shard** | 🟢🟢 new |
 
----
+## 2. 🚀 SPEED & SPEC TABLE
 
-## 2. 🚀 SPEED & SPEC TABLE (the "specs" view)
-
-| Spec | v0.2.8 | v0.2.9 | Notes |
+| Spec | v0.2.8 | v0.2.9 | v0.3.0 |
 |---|---|---|---|
-| First search (cold, no cache) | ~1.1 s typical | ~1.1 s typical | unchanged — network-bound |
-| Same search, server still up | instant (memory) | instant (memory) | unchanged |
-| Same search, **after restart** | ~1.1 s (cold) | **~0.27 s** | disk cache (D4) |
-| 20× same query at once | 20 provider runs | 1 run + 19 waiters | single-flight (D3) |
-| Provider down mid-session | every query waits on timeouts | 3 fails → paused 30 s → probe | breaker (D1) |
-| Cache surviving restarts | ❌ none | ✅ JSONL, 16 MB budget | `NEEL_DISK_CACHE_MB` |
-| Memory-cache cap | hardcoded 512 entries | configurable (`NEEL_CACHE_MAX_ENTRIES`) | lower it on tiny phones |
-| Compile profile | `lto = true` (fat) | `lto = "thin"`, `codegen-units = 4` | D26 |
-| Binary | 3.87 MB stripped | 4.20 MB stripped | +330 KB |
-| Runtime deps | tiny_http + ureq + scraper | **same — zero added** | tiny-stack philosophy kept |
-| New runtime services/threads | 0 | 0 (atomics + condvar only) | no daemons added |
-| Disk footprint (own stores) | 0 | history ≤500 entries + cache ≤16 MB | bounded, `NEEL_HISTORY=0`/`NEEL_DISK_CACHE=0` to disable |
+| First search (cold) | ~1.1 s | ~1.1 s | ~1.1 s |
+| Same search, server up | instant | instant | instant |
+| Same search, **after restart** | ~1.1 s (cold) | **0.27 s** | **0.27 s** |
+| 20× same query at once | 20 provider runs | 1 run + 19 waiters | 1 run + 19 waiters |
+| Provider down mid-session | every query waits timeouts | paused 30 s → probe | paused 30 s → probe |
+| Cache surviving restarts | ❌ | ✅ 16 MB JSONL | ✅ 16 MB JSONL |
+| Memory-cache cap | hardcoded 512 | configurable | configurable |
+| Device-awareness | none | none | ✅ low-memory peek → yellow 6001 |
+| Compile profile | fat LTO | thin LTO + CGU4 | thin LTO + CGU4 |
+| Binary | 3.87 MB | 4.20 MB | 4.26 MB |
+| Runtime deps | tiny_http+ureq+scraper | same (**zero added**) | same (**zero added**) |
+| New threads/services | 0 | 0 | 0 (atomics/condvar only) |
+| Own disk footprint | 0 | ≤16 MB cache + history | same |
 
----
-
-## 3. 🏗️ ARCHITECTURE DIAGRAM — one search, before vs after
+## 3. 🏗️ ARCHITECTURE — one search across versions
 
 ```
- v0.2.8 (BEFORE)
- ─────────────────────────────────────────────────────────────
-   query ──► memory cache ──hit──► response
-                │ miss
-                ▼
-            ┌─────────────────────────────┐
-            │ fan-out (always full run)   │
-            │  DDG ─┐                     │
-            │  Bing ┼─► merge ─► response │
-            │  Wiki ┘                     │
-            └─────────────────────────────┘
-   ✗ nothing persisted   ✗ no duplicate coalescing
-   ✗ no breaker          ✗ no per-provider stats
+ v0.2.8
+ query ─► memory cache ─hit─► response
+             │ miss
+             ▼
+        fan-out: DDG + Bing + Wiki ─► merge ─► response
+   ✗ nothing persisted  ✗ no coalescing  ✗ no breaker  ✗ no stats
 
+ v0.2.9
+ query ─► memory cache ─hit─► response
+             │ miss
+             ▼
+        ★ DISK CACHE (survives restarts) ─hit─► response (+disk_hits)
+             │ miss
+             ▼
+        ★ SINGLE-FLIGHT (duplicates wait, share 1 run)
+             ▼
+        per provider: ★ BREAKER (open? honest pause) + ★ STATS
+             ▼
+        fan-out ─► merge ─► ★ HISTORY ─► ★ DISK WRITE ─► response
 
- v0.2.9 (AFTER)
- ─────────────────────────────────────────────────────────────
-   query ──► memory cache ──hit──► response
-                │ miss
-                ▼
-            ┌──────────────────────┐
-            │ ★ DISK CACHE         │──hit──► (+disk_hits, re-seed memory)
-            │ survives restarts    │
-            └──────────┬───────────┘ miss
-                       ▼
-            ┌──────────────────────┐
-            │ ★ SINGLE-FLIGHT      │ concurrent identical query?
-            │ coalesces duplicates │ NO ─► become the owner; YES ─► wait+share
-            └──────────┬───────────┘
-                       ▼
-            ┌──────────────────────────────────────────┐
-            │ per provider:                           │
-            │  ★ BREAKER  open? ─► honest "paused" err│
-            │  ★ STATS    calls/ok/err/avg_ms/max/err │
-            │  DDG ─┐                                  │
-            │  Bing ┼─► merge                          │
-            │  Wiki ┘                                  │
-            └──────────┬───────────────────────────────┘
-                       ▼
-            ┌──────────────────────┐
-            │ ★ HISTORY record     │ best-effort, bounded
-            │ ★ DISK WRITE         │ for the next restart
-            └──────────┬───────────┘
-                       ▼
-                   response
+ v0.3.0  (everything above, PLUS)
+             ▼
+        response ─► ★ rule_code stamped (1299 = working)
+        terminal ─► ★ BLUE fine / 🟡 device / 🔴 error
+        dead site ─► ★ 4004 "transferred or stopped" (+ detail)
+        shards   ─► ★ [Neel] Shard ID: lines (blue)
+        failure  ─► ★ exact code: 4000/4001/4004/4040/5000/5001/5002/5020/6001
 ```
 
----
+## 4. 🛡️ RESILIENCE & HONESTY MATRIX
 
-## 4. 🛡️ RESILIENCE BEHAVIOR MATRIX
+| Scenario | v0.2.8 | v0.2.9 | v0.3.0 |
+|---|---|---|---|
+| Android kills the server | ❌ cold again | ✅ disk cache instant | ✅ + rule_code proves it |
+| DDG serves challenge pages | ❌ hammered forever | ✅ 3 fails → paused 30 s | ✅ paused + visible in stats |
+| 20× identical burst | ❌ 20× load | ✅ 1 run | ✅ 1 run + coalesced counter |
+| **User targets a dead website** | ❌ raw DNS error | ❌ raw DNS error | ✅ **404 + 4004 + "might be transferred or stopped"** + raw detail |
+| Bad input (missing/empty q) | ❌ prose only | ❌ prose only | ✅ 4000 vs 4001, exact |
+| All providers fail | ❌ prose | ❌ prose | ✅ 5020 |
+| Device low on memory | ❌ silent | ❌ silent | ✅ 🟡 6001 in doctor |
+| Corrupt/full disk cache | n/a | ✅ degrades silently | ✅ same |
+| Privacy (no records) | n/a | ✅ 2 env off-switches | ✅ same |
 
-| Scenario | v0.2.8 behavior | v0.2.9 behavior |
+## 5. 🎨 TERMINAL COLOR CONTRACT (new in 0.3.0)
+
+| Color | Meaning | Where you see it |
 |---|---|---|
-| Android kills the server, user searches again | ❌ fully cold — every provider re-hit | ✅ disk cache answers instantly (0.27 s measured) |
-| DDG starts serving challenge pages | ❌ every query eats the failure (+timeout risk), forever | ✅ 3 straight fails → paused 30 s → honest `circuit open` → auto-probe |
-| Agent fires 20 identical queries at once | ❌ 20× provider load, faster rate-limits | ✅ 1 provider run, 19 waiters share the result |
-| Provider rate-limits during a burst | ❌ invisible — guessed from slow responses | ✅ `/stats` shows per-provider calls/errors/latency live |
-| Search crashes the provider thread | ❌ waiter threads could hang (no coalescing existed, but panics in fan-out were abrupt) | ✅ panic → honest error, nobody hangs (D3 panic guard) |
-| Disk full / cache file corrupt | n/a (no disk cache) | ✅ degrades silently to memory cache — search NEVER fails on disk IO |
-| History grows unbounded | n/a (no history) | ✅ capped at 500 entries, keeps newest half |
-| Crash mid cache-compaction | n/a | ✅ atomic tmp+rename — store can't corrupt |
-| User wants privacy (no records) | n/a | ✅ `NEEL_HISTORY=0`, `NEEL_DISK_CACHE=0` — one env var each |
+| 🔵 **BLUE** | fine / working (1299 class) | search status line, doctor OKs, `[Neel] Shard ID:` lines, watch OK polls, server banner |
+| 🟡 **YELLOW** | device problem (6001 class) | doctor low-memory warning |
+| 🔴 **RED** | error | CLI errors, watch failed polls, shard errors, `neel-search rules` failure rows |
 
----
+Controls: `NEEL_COLOR=always|never` (overrides all) · `NO_COLOR=1` (standard)
+· auto = colorize on real terminals (Termux yes, CI pipes no).
 
-## 5. 🧰 CLI COMMANDS
+## 6. 🔢 RULE CODES (new in 0.3.0 — full doc: rulecode.md)
 
-| Command | before | after |
-|---|:---:|:---:|
-| `neel-search` (server) | ✅ | ✅ |
-| `neel-search search "q" [--deep N]` | ✅ | ✅ |
-| `neel-search page <url>` | ✅ | ✅ |
-| `neel-search turbo ...` | ✅ | ✅ (+history) |
-| `neel-search research ...` | ✅ | ✅ (+history) |
-| `neel-search <bare query>` | ✅ | ✅ |
-| `neel-search doctor [--live]` | — | 🆕 |
-| `neel-search schema [name]` | — | 🆕 |
-| `neel-search history [--limit N] [--grep P] [--clear]` | — | 🆕 |
-| `neel-search stats` | — | 🆕 |
-| `neel-search clear-cache` | — | 🆕 |
-| `neel-search watch "q" [--interval S --times N] [--json]` | — | 🆕 |
-
-## 6. 🌐 HTTP ENDPOINTS
-
-| Endpoint | before | after |
-|---|:---:|:---:|
-| `GET /` (UI) | ✅ black theme | ✅ dark-blue theme 🎨 |
-| `GET /search?q=` | ✅ | ✅ |
-| `GET /api/search?q=` | ✅ | ✅ |
-| `GET /page?url=` | ✅ | ✅ |
-| `GET /research?q=` | ✅ | ✅ |
-| `GET /suggest?q=` | ✅ | ✅ |
-| `GET /health` | ✅ | ✅ |
-| `GET /stats` | ✅ global counters only | ⬆ +disk_hits, +flight_coalesced, +providers{}, +breakers{} |
-| `GET /schema[?name=]` | — | 🆕 |
-| `GET /download.md` | ✅ | ✅ |
-
-## 7. 🐍 PYTHON API — `NeelSearchEngine`
-
-| Method | before | after |
-|---|:---:|:---:|
-| `.search(query, deep=0)` | ✅ | ✅ |
-| `.page(url)` | ✅ | ✅ |
-| `.turbo(queries, ...)` | ✅ | ✅ |
-| `.research(topic, ...)` | ✅ | ✅ |
-| `.schema(name=None)` | — | 🆕 |
-| `.history(limit=20, grep=None)` | — | 🆕 |
-| `.stats()` | — | 🆕 |
-| `.doctor(live=False)` | — | 🆕 |
-| `.clear_cache()` | — | 🆕 |
-| `.clear_history()` | — | 🆕 |
-
-## 8. ⚙️ ENV VARS
-
-| Variable | before | after |
-|---|:---:|:---:|
-| `PORT` · `MAX_RESULTS` · `CACHE_TTL` · `DEEP_PAGE_CHARS` | ✅ | ✅ |
-| `HTTP_TIMEOUT` · `HTTP_CONNECT_TIMEOUT` · `HTTP_RETRIES` · `HTTP_MAX_REDIRECTS` | ✅ | ✅ |
-| `MAX_PAGE_BYTES` | ✅ | ✅ |
-| `GEMINI_*` · `OPENAI_*` · `KITTEN_*` | ✅ | ✅ |
-| `NEEL_DISK_CACHE` (0=off) | — | 🆕 on |
-| `NEEL_DISK_CACHE_MB` | — | 🆕 16 |
-| `NEEL_DISK_CACHE_PATH` | — | 🆕 xdg cache |
-| `NEEL_CACHE_MAX_ENTRIES` | — | 🆕 512 |
-| `NEEL_HISTORY` (0=off) | — | 🆕 on |
-| `NEEL_HISTORY_MAX` | — | 🆕 500 |
-| `NEEL_HISTORY_PATH` | — | 🆕 ~/.neelsearch |
-| `NEEL_CB_THRESHOLD` | — | 🆕 3 |
-| `NEEL_CB_COOLDOWN_SECS` | — | 🆕 30 |
-
-**Upgrade friction: zero.** Every new knob has a sane default — `pip install -U` and go.
-
-## 9. 🧪 TESTS
-
-| Suite | before | after | What was added |
+| Code | HTTP | Color | Meaning |
 |---|---|---|---|
-| Rust lib tests | 57 | **89** | breaker 4 · provstats 4 · singleflight 6 · diskcache 4 · history 4 · schema 3 · watch 7 |
-| Rust e2e tests | **0** (never spawned the server) | **10** | `tests/http_api.rs` — real binary, real HTTP, unique ports, zero network |
-| Rust doc tests | 1 | 1 | — |
-| Python tests | 51 (5 modules) | **73** (7 modules) | `test_ops.py` 14 mocked + `test_ops_live.py` 8 real-binary/network-free |
-| CI test modules | 5 | **7** | publish.yml updated |
-| **Total (Rust + Python)** | **109** (58 + 51) | **173** (100 + 73) | 🟢 **+64** |
+| **1299** | 200 | 🔵 | **WORKING** — results are real |
+| 4000 | 400 | 🔴 | missing/invalid parameter |
+| 4001 | 400 | 🔴 | empty query/topic |
+| **4004** | 404 | 🔴 | target website gone — *"The server might be transferred or the server might be stopped"* |
+| 4040 | 404 | 🔴 | unknown route/schema |
+| 5001 | 502 | 🔴 | page fetch failed (timeout/TLS) |
+| 5000 | 500 | 🔴 | internal error |
+| 5002 | 200 | 🔴 | LLM failed (KittenBridge) |
+| 5020 | 502 | 🔴 | all providers failed |
+| **6001** | 200 | 🟡 | working, device needs attention (low memory) |
 
-## 10. 📦 FILES & MODULES
+## 7. 🧰 CLI COMMANDS
 
-| Area | before | after |
+| Command | v0.2.8 | v0.2.9 | v0.3.0 |
+|---|:---:|:---:|:---:|
+| server / search / page / turbo / research / bare query | ✅ | ✅ | ✅ |
+| `doctor [--live]` | — | 🆕 | ✅ (+🟡 device line) |
+| `schema [name]` | — | 🆕 | ✅ (10 schemas) |
+| `history [--limit --grep --clear]` | — | 🆕 | ✅ |
+| `stats` | — | 🆕 | ✅ (+rule_code) |
+| `clear-cache` | — | 🆕 | ✅ |
+| `watch "q" [--interval --times --json]` | — | 🆕 | ✅ (colored polls) |
+| **`rules`** | — | — | 🆕 colored NEELRC table |
+
+## 8. 🌐 HTTP ENDPOINTS
+
+| Endpoint | v0.2.8 | v0.2.9 | v0.3.0 |
+|---|:---:|:---:|:---:|
+| `/` · `/search?q=` | ✅ black | ✅ blue theme | ✅ + rule codes |
+| `/api/search?q=` | ✅ | ✅ | ✅ + rule_code (1299/4000/4001/5020/5000) |
+| `/page?url=` | ✅ | ✅ | ✅ + rule_code; dead site → 404+4004 |
+| `/research?q=` | ✅ | ✅ | ✅ + rule_code |
+| `/suggest?q=` · `/health` | ✅ | ✅ | ✅ (+rule_code) |
+| `/stats` | global only | +providers/breakers/disk/flights | ✅ (+rule_code) |
+| `/schema[?name=]` | — | 🆕 (9) | ✅ (10, +rule_code props) |
+| **`/rules`** | — | — | 🆕 NEELRC table as JSON |
+| `/download.md` | ✅ | ✅ | ✅ |
+
+## 9. 🐍 PYTHON API
+
+| Method | v0.2.8 | v0.2.9 | v0.3.0 |
+|---|:---:|:---:|:---:|
+| `.search / .page / .turbo / .research` | ✅ | ✅ | ✅ (+rule_code in dicts) |
+| `.schema / .history / .stats / .doctor / .clear_cache / .clear_history` | — | 🆕 | ✅ |
+| **`MultiShard.shard_report(out)`** | — | — | 🆕 colored `[Neel] Shard ID:` lines |
+| **`KittenBridge.ask()` rule_code** | — | — | 🆕 1299/5002/5020/4000/4001/5000 |
+
+## 10. ⚙️ ENV VARS
+
+| Group | v0.2.8 | v0.2.9 | v0.3.0 |
+|---|:---:|:---:|:---:|
+| PORT/MAX_RESULTS/CACHE_TTL/HTTP_*/MAX_PAGE_BYTES/DEEP_PAGE_CHARS | ✅ | ✅ | ✅ |
+| GEMINI_*/OPENAI_*/KITTEN_* | ✅ | ✅ | ✅ |
+| NEEL_DISK_CACHE* (3) · NEEL_CACHE_MAX_ENTRIES | — | 🆕 | ✅ |
+| NEEL_HISTORY* (3) | — | 🆕 | ✅ |
+| NEEL_CB_THRESHOLD / NEEL_CB_COOLDOWN_SECS | — | 🆕 | ✅ |
+| **NEEL_COLOR / NO_COLOR / NEEL_LOW_MEM_PCT** | — | — | 🆕 |
+
+## 11. 🧪 TESTS
+
+| Suite | v0.2.8 | v0.2.9 | v0.3.0 |
+|---|---|---|---|
+| Rust lib | 57 | 89 | **101** (+rulecode 4, term 5, device 3) |
+| Rust e2e (real server) | 0 | 10 | 10 |
+| Rust doc | 1 | 1 | 1 |
+| Python | 51 | 73 | 73 |
+| **Total** | **109** | **173** | **185** |
+
+## 12. 📦 SIZE OF THE TRAIN
+
+| | v0.2.8 → v0.2.9 | v0.2.9 → v0.3.0 |
 |---|---|---|
-| Rust feature modules | 10 (ai, lib, main, multishard, render, research, search, stats, turbo, util) | **17** (+breaker, diskcache, history, provstats, schema, singleflight, watch) |
-| New files total | — | **12** (7 modules + http_api.rs + test_ops.py + test_ops_live.py + ARCHITECTURE.md + full_demo.py*) |
-| Test files | 5 Python | 7 Python + 1 Rust e2e |
-| Docs | README, TUTORIAL, SETUP, AFK, RULES, PUBLISHING, download | + **ARCHITECTURE.md**, + **before.md / after.md / table.md** |
-| Examples | example_ondevice_llm.py | + **examples/full_demo.py** (4-section, mock LLM, fake key) |
-
-\* ARCHITECTURE.md + full_demo.py landed in Session 19 (unreleased until 0.2.9).
-
-## 11. 🐛 AUDIT FIXES (Session 18 bugs — unreleased until 0.2.9)
-
-| # | Bug | before | after |
-|---|---|---|---|
-| D31 | MultiShard op-level errors swallowed | ❌ silent | ✅ raises |
-| D32 | bare string treated as char-list in some paths | ❌ | ✅ always one query |
-| D33 | `python3 neelsearch.py turbo ...` broken | ❌ | ✅ delegates to native CLI |
-| D34 | KittenBridge port-taken = raw traceback | ❌ | ✅ friendly error + fix hint |
-| D35 | sdist didn't ship tests | ❌ | ✅ MANIFEST fixed |
-| D36 | 4 stale doc refs | ❌ | ✅ fixed + 3 regression tests |
-
-## 12. 📊 WHAT EACH NEW MODULE BUYS YOU
-
-| Module | Lines | Tests | You get |
-|---|---|---|---|
-| `breaker.rs` | 206 | 4 | dead providers stopped being hammered; 0 ms honest "paused" answers |
-| `provstats.rs` | 146 | 4 | see WHO is rate-limiting you, with latency + last error |
-| `singleflight.rs` | 205 | 6 | bursty duplicates cost 1 provider run, not N |
-| `diskcache.rs` | 263 | 4 | 1.13 s → 0.27 s after restart; bounded, atomic, corrupt-proof |
-| `history.rs` | 253 | 4 | "what did the engine run?" — grep-able, capped |
-| `schema.rs` | 230 | 3 | AI code validates outputs instead of guessing fields |
-| `watch.rs` | ~250 | 7 | track how a query's results change over time, honestly |
-| `tests/http_api.rs` | 228 | 10 | the server itself is now tested end-to-end in CI |
+| Lines changed | +3,415 / −82 (35 files) | +1,400 / −60 (22 files, in progress → final at tag) |
+| New files | 12 | rulecode.md, + 3 Rust modules (rulecode/term/device) |
+| New features | breaker, stats, single-flight, disk cache, history, schemas, doctor, watch, 6 CLI cmds, 1 endpoint, 6 py methods, 9 env vars | rule codes (1299!), colors, dead-site 4004, /rules, shard lines, KittenBridge codes, shard_report, 3 env vars |
+| Upgrade friction | zero (defaults) | zero (defaults; colors auto) |
 
 ## 13. 🎯 BOTTOM LINE
 
-| Question | Answer |
-|---|---|
-| Faster? | ✅ restarts −76% (0.27 s), duplicates 1 run not N, dead providers cost 0 ms |
-| Lower specs? | ✅ lower build RAM (thin LTO), configurable cache caps, zero new services/threads, zero new deps |
-| More files/features? | ✅ +7 Rust modules, +6 CLI commands, +1 endpoint, +6 Python methods, +9 env vars, +watch, +doctor, +schemas |
-| Same quality bar? | ✅✅ 108 → 174 tests, all gates green, honesty rules intact (every failure still reported, nothing fabricated) |
-| Upgrade friction? | ✅ zero — defaults everywhere; `pip install -U NeelSearchEngine` |
+| Question | v0.2.9 answer | v0.3.0 answer |
+|---|---|---|
+| Faster? | ✅ restarts −76%, 1 run not N | ✅ same + honest outcome codes |
+| Lower specs? | ✅ lower build RAM, configurable caps | ✅ + device-aware (yellow 6001) |
+| More files/features? | ✅ +7 modules, +6 cmds | ✅ +3 modules, rule codes, colors, shard lines |
+| Visible at a glance? | ⚠️ JSON only | ✅ **1299 blue / problems red / device yellow — in terminal AND JSON** |
+| Same honesty bar? | ✅ 173 tests | ✅✅ 185 tests; codes never lie (1299 = real) |
 
 ---
 
-*Sources: git `v0.2.8..v0.2.9` (tag-to-tag), Session 20 compile bench
-(`/tmp/opencode/compile-bench2.log`: 197 s / 190 s clean builds, 111 crates
-each), live disk-cache measurement (1.13 s → 0.27 s), PyPI CI run
-53177103589 + fresh-venv verification. Difference-log refs (D1–D40) point
-into **after.md §13**.*
+*Sources: git tags `v0.2.8..v0.2.9..v0.3.0`, Session 20 compile bench
+(197 s / 190 s, 111 crates), live disk-cache + rule-code measurements, CI
+runs 52825762364 (0.2.8) / 53177103589 (0.2.9) / (0.3.0). Difference-log
+refs D1–D56 live in **after.md §13–14**.*

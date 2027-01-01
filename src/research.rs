@@ -197,6 +197,7 @@ pub fn research_json(topic: &str, opts: &ResearchOptions) -> Result<Value, Strin
     });
     let report = json!({
         "schema": "neel-research/v1",
+        "rule_code": crate::rulecode::WORKING,
         "topic": topic,
         "pages": opts.pages,
         "chars": opts.chars,

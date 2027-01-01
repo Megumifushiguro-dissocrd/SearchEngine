@@ -106,6 +106,7 @@ def main() -> int:
     t0 = time.time()
     data = engine.search("rust programming language")
     print(f"search() in {time.time() - t0:.2f}s | count: {data['count']}")
+    print("rule_code:", data.get("rule_code"), "(1299 = working — see rulecode.md)")
     print("providers:", {k: v["status"] for k, v in data["providers"].items()})
     for r in data["results"][:3]:
         print(f"  - {r['title'][:52]} | {r['url'][:52]} | {r['engine']}")
@@ -178,8 +179,10 @@ def main() -> int:
     for h in hist:
         print(f"  - [{h['kind']}] {h['query'][:44]} ({h['count']} results)")
     st = engine.stats()
-    print("stats(): version", st["version"], "| breakers:",
-          {k: v["state"] for k, v in st["breakers"].items()})
+    print("stats(): rule_code", st.get("rule_code"), "| version", st["version"],
+          "| breakers:", {k: v["state"] for k, v in st["breakers"].items()})
+    print("rules CLI: `neel-search rules` — the colored NEELRC table "
+          "(1299 blue / 6001 yellow / errors red)")
     print("(counters like requests/searches are per-process — a fresh CLI")
     print(" call starts at 0; the long-running server accumulates them)")
     report = engine.doctor()

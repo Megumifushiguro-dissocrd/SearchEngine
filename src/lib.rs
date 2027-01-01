@@ -17,15 +17,18 @@
 
 pub mod ai;
 pub mod breaker;
+pub mod device;
 pub mod diskcache;
 pub mod history;
 pub mod multishard;
 pub mod provstats;
 pub mod research;
+pub mod rulecode;
 pub mod schema;
 pub mod search;
 pub mod singleflight;
 pub mod stats;
+pub mod term;
 pub mod turbo;
 pub mod util;
 pub mod watch;
@@ -60,6 +63,9 @@ pub struct SearchResponse {
     pub providers: BTreeMap<String, ProviderStatus>,
     pub answer: Option<Answer>,
     pub instant: Option<InstantAnswer>,
+    /// Rule code (NEELRC): 1299 = working. Always present on success.
+    #[serde(default = "crate::rulecode::default_working")]
+    pub rule_code: u32,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -272,6 +278,7 @@ impl NeelSearchEngine {
             providers,
             answer,
             instant,
+            rule_code: rulecode::WORKING,
         };
 
         // Best-effort query history (never fails a search, never blocks).

@@ -25,6 +25,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from typing import Any
@@ -60,6 +61,30 @@ def shard_counts_of(out: Any) -> dict[str, int]:
             if s:
                 counts[str(s)] = counts.get(str(s), 0) + 1
     return counts
+
+
+def _colors_on() -> bool:
+    """Terminal-color decision — same contract as the Rust CLI (term.rs)
+    and KittenBridge: NEEL_COLOR=always/never wins; NO_COLOR disables;
+    auto follows TERM and only colorizes on a real terminal."""
+    neel = os.environ.get("NEEL_COLOR", "").strip().lower()
+    if neel == "always":
+        return True
+    if neel == "never":
+        return False
+    if os.environ.get("NO_COLOR", "").strip():
+        return False
+    term = os.environ.get("TERM", "").strip().lower()
+    return bool(term) and term != "dumb" and sys.stdout.isatty()
+
+
+def _paint(color: str, text: str) -> str:
+    """Paint `text` blue/yellow/red/dim when colors are on; identity off."""
+    if not _colors_on():
+        return text
+    codes = {"blue": "\x1b[1;34m", "yellow": "\x1b[1;33m",
+             "red": "\x1b[1;31m", "dim": "\x1b[2m"}
+    return f"{codes.get(color, '')}{text}\x1b[0m"
 
 
 def _find_binary() -> str:
@@ -322,6 +347,31 @@ class MultiShard:
         if isinstance(queries, str):
             queries = [queries]  # a single string is one query, not letters
         return self._request({"op": "plan", "queries": [str(q) for q in queries]})
+
+    def shard_report(self, out: Any) -> list[str]:
+        """Human-facing ``[Neel] Shard ID:`` report lines from ANY
+        search_many/search output shape (merge dict, array of blocks,
+        single block) — built on the never-KeyError ``shard_counts_of``.
+
+        BLUE = shard ran fine; RED = shard errors, reported honestly.
+        MultiShard's whole purpose: splitting work too big for one shard
+        (more tasks handled) at the cost of slightly more resources (one
+        process per shard) — by design.
+        """
+        lines: list[str] = []
+        for name, count in shard_counts_of(out).items():
+            lines.append(
+                _paint("blue", f"[Neel] Shard ID: {name} — {count} searches")
+            )
+        errors = out.get("errors") if isinstance(out, dict) else None
+        if isinstance(errors, list) and errors:
+            lines.append(
+                _paint(
+                    "red",
+                    f"[Neel] {len(errors)} shard error(s) — honest report, nothing fabricated",
+                )
+            )
+        return lines
 
     def sleep_idle_shards(self) -> list[str]:
         resp = self._request({"op": "sleep_idle"})

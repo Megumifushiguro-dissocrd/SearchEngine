@@ -2,8 +2,10 @@
 
 > **State of the engine at tag `v0.2.8`** (released 2026-12-30, the version
 > that was live on PyPI before the 0.2.9 mega-batch). This file is the
-> "before" snapshot of the detailed difference log — see **after.md** for
-> the v0.2.9 state and the item-by-item diff (D1–D40).
+> baseline snapshot for BOTH later releases — see **after.md** for the
+> current state (v0.3.0) and the item-by-item diffs (D1–D40 for
+> v0.2.8→v0.2.9, D41–D56 for v0.2.9→v0.3.0), and **table.md** for the
+> 3-way visual comparison (v0.2.8 / v0.2.9 / v0.3.0).
 
 ---
 
