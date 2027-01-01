@@ -480,9 +480,9 @@ history/stats/doctor)**. Runs end-to-end; verified.
 
 ## 14. THE v0.2.9 → v0.3.0 DIFFERENCE LOG — "the insane update" (D41–D56)
 
-**Totals: ~+1,400 / −60 lines** on top of 0.2.9 (final count at the tag),
-3 new Rust modules, 1 new doc, 12 new tests. Everything below is real and
-tested.
+**Totals: +2,053 / −57 lines across 25 files** on top of 0.2.9, 3 new Rust
+modules, 1 new doc (rulecode.md), 12 new tests. Everything below is real
+and tested.
 
 ### The rule-code system (NEELRC)
 

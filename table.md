@@ -180,7 +180,7 @@ Controls: `NEEL_COLOR=always|never` (overrides all) · `NO_COLOR=1` (standard)
 
 | | v0.2.8 → v0.2.9 | v0.2.9 → v0.3.0 |
 |---|---|---|
-| Lines changed | +3,415 / −82 (35 files) | +1,400 / −60 (22 files, in progress → final at tag) |
+| Lines changed | +3,415 / −82 (35 files) | **+2,053 / −57 (25 files)** |
 | New files | 12 | rulecode.md, + 3 Rust modules (rulecode/term/device) |
 | New features | breaker, stats, single-flight, disk cache, history, schemas, doctor, watch, 6 CLI cmds, 1 endpoint, 6 py methods, 9 env vars | rule codes (1299!), colors, dead-site 4004, /rules, shard lines, KittenBridge codes, shard_report, 3 env vars |
 | Upgrade friction | zero (defaults) | zero (defaults; colors auto) |
