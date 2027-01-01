@@ -13,7 +13,7 @@
 
 use crate::util::{clean_ws, percent_decode, percent_encode};
 use scraper::{Html, Selector};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::sync::OnceLock;
@@ -25,7 +25,7 @@ const LITE_URL: &str = "https://lite.duckduckgo.com/lite/";
 const BING_URL: &str = "https://www.bing.com/search";
 const WIKI_URL: &str = "https://en.wikipedia.org/w/api.php";
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct SearchResult {
     pub title: String,
     pub url: String,
@@ -43,7 +43,7 @@ pub struct PageContent {
 }
 
 /// Per-provider outcome reported in every search response.
-#[derive(Clone, Serialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct ProviderStatus {
     /// "ok" (returned results), "empty" (no results), or "error".
     pub status: String,
@@ -268,6 +268,12 @@ fn fetch(agent: &ureq::Agent, url: &str) -> Result<String, String> {
     Ok(body)
 }
 
+/// Single-flight table: identical CONCURRENT queries share one provider
+/// run (duplicates wait for the shared result instead of re-hitting the
+/// providers — fewer redundant calls, fewer rate limits).
+static SEARCH_FLIGHT: OnceLock<crate::singleflight::SingleFlight<WebSearchOutcome>> =
+    OnceLock::new();
+
 /// Search the web across all providers, returning results plus a
 /// per-provider status report. Fails only when no provider yields results.
 pub fn web_search_detailed(query: &str) -> Result<WebSearchOutcome, String> {
@@ -275,30 +281,41 @@ pub fn web_search_detailed(query: &str) -> Result<WebSearchOutcome, String> {
     if query.is_empty() {
         return Err("empty query".to_string());
     }
+    SEARCH_FLIGHT
+        .get_or_init(crate::singleflight::SingleFlight::new)
+        .run(&query.to_lowercase(), || run_providers(query))
+}
+
+/// The actual provider fan-out (kept separate so single-flight can wrap it).
+fn run_providers(query: &str) -> Result<WebSearchOutcome, String> {
     let encoded = percent_encode(query);
 
     let lite_q = encoded.clone();
-    let lite = std::thread::spawn(move || -> Result<Vec<SearchResult>, String> {
-        let url = format!("{LITE_URL}?q={lite_q}");
-        let html = fetch(agent(), &url)?;
-        let parsed = parse_ddg_lite(&html);
-        if parsed.is_empty() && is_ddg_challenge(&html) {
-            Err("DuckDuckGo returned an anti-bot challenge page".to_string())
-        } else {
-            Ok(parsed)
-        }
+    let lite = std::thread::spawn(move || {
+        provider_call("duckduckgo-lite", || {
+            let url = format!("{LITE_URL}?q={lite_q}");
+            let html = fetch(agent(), &url)?;
+            let parsed = parse_ddg_lite(&html);
+            if parsed.is_empty() && is_ddg_challenge(&html) {
+                Err("DuckDuckGo returned an anti-bot challenge page".to_string())
+            } else {
+                Ok(parsed)
+            }
+        })
     });
 
     let bing_q = encoded;
-    let bing = std::thread::spawn(move || -> Result<Vec<SearchResult>, String> {
-        let url = format!("{BING_URL}?q={bing_q}&format=rss");
-        let xml = fetch(agent(), &url)?;
-        Ok(parse_bing_rss(&xml))
+    let bing = std::thread::spawn(move || {
+        provider_call("bing-rss", || {
+            let url = format!("{BING_URL}?q={bing_q}&format=rss");
+            let xml = fetch(agent(), &url)?;
+            Ok(parse_bing_rss(&xml))
+        })
     });
 
     let wiki_q = query.to_string();
-    let wiki = std::thread::spawn(move || -> Result<Vec<SearchResult>, String> {
-        wikipedia_results(agent(), &wiki_q)
+    let wiki = std::thread::spawn(move || {
+        provider_call("wikipedia", || wikipedia_results(agent(), &wiki_q))
     });
 
     let handles: [(
@@ -324,6 +341,35 @@ pub fn web_search_detailed(query: &str) -> Result<WebSearchOutcome, String> {
     } else {
         Ok(outcome)
     }
+}
+
+/// Run one provider behind its circuit breaker and record observability
+/// (calls/ok/empty/error/latency). An open circuit answers immediately with
+/// an honest "paused" error instead of waiting on network timeouts for a
+/// provider that is clearly down or rate-limiting.
+fn provider_call(
+    name: &'static str,
+    work: impl FnOnce() -> Result<Vec<SearchResult>, String>,
+) -> Result<Vec<SearchResult>, String> {
+    if !crate::breaker::allow(name) {
+        let err = crate::breaker::paused_error(name);
+        crate::provstats::record(name, false, false, 0, Some(&err));
+        return Err(err);
+    }
+    let t0 = std::time::Instant::now();
+    let res = work();
+    let ms = t0.elapsed().as_millis() as u64;
+    match &res {
+        Ok(v) => {
+            crate::breaker::record_success(name);
+            crate::provstats::record(name, true, v.is_empty(), ms, None);
+        }
+        Err(e) => {
+            crate::breaker::record_failure(name);
+            crate::provstats::record(name, false, false, ms, Some(e));
+        }
+    }
+    res
 }
 
 /// Compatibility helper: merged results only.

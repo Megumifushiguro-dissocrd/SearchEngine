@@ -16,9 +16,12 @@
 //! See RULES.md for how LLM agents should drive it via the CLI.
 
 pub mod ai;
+pub mod breaker;
 pub mod multishard;
+pub mod provstats;
 pub mod research;
 pub mod search;
+pub mod singleflight;
 pub mod stats;
 pub mod turbo;
 pub mod util;
@@ -44,7 +47,7 @@ pub struct NeelSearchEngine {
     limit: usize,
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SearchResponse {
     pub query: String,
     pub count: usize,
@@ -55,13 +58,13 @@ pub struct SearchResponse {
     pub instant: Option<InstantAnswer>,
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Answer {
     pub text: String,
     pub provider: String,
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct InstantAnswer {
     pub text: String,
     pub url: String,
