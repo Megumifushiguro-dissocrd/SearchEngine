@@ -18,9 +18,11 @@
 pub mod ai;
 pub mod breaker;
 pub mod diskcache;
+pub mod history;
 pub mod multishard;
 pub mod provstats;
 pub mod research;
+pub mod schema;
 pub mod search;
 pub mod singleflight;
 pub mod stats;
@@ -270,6 +272,18 @@ impl NeelSearchEngine {
             answer,
             instant,
         };
+
+        // Best-effort query history (never fails a search, never blocks).
+        {
+            let top: Vec<String> = resp.results.iter().take(5).map(|r| r.url.clone()).collect();
+            let ok: Vec<String> = resp
+                .providers
+                .iter()
+                .filter(|(_, p)| p.status == "ok")
+                .map(|(k, _)| k.clone())
+                .collect();
+            history::record_search(query, resp.count, &top, &ok);
+        }
 
         if let Some(ttl) = cache_ttl() {
             if diskcache::enabled() {

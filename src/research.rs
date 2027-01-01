@@ -195,7 +195,7 @@ pub fn research_json(topic: &str, opts: &ResearchOptions) -> Result<Value, Strin
         "pages_failed": pages_failed,
         "providers": providers_json(&outcome.providers),
     });
-    Ok(json!({
+    let report = json!({
         "schema": "neel-research/v1",
         "topic": topic,
         "pages": opts.pages,
@@ -203,7 +203,10 @@ pub fn research_json(topic: &str, opts: &ResearchOptions) -> Result<Value, Strin
         "count": sources.len(),
         "sources": sources,
         "stats": stats,
-    }))
+    });
+    // Best-effort history (never fails a run).
+    crate::history::record_research(topic, sources.len());
+    Ok(report)
 }
 
 /// Run the research pipeline and render the raw Markdown digest.

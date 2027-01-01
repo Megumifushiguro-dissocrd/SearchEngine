@@ -333,7 +333,13 @@ pub fn turbo_search(queries: &[String], opts: &TurboOptions) -> Result<Value, St
         }
     });
     let wall = t0.elapsed();
-    Ok(aggregate(outcomes, opts, wall, queries.len(), skipped))
+    let report = aggregate(outcomes, opts, wall, queries.len(), skipped);
+    // Best-effort history (never fails a run).
+    crate::history::record_turbo(
+        queries.len(),
+        report["queries_ok"].as_u64().unwrap_or(0) as usize,
+    );
+    Ok(report)
 }
 
 #[cfg(test)]

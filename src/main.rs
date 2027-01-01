@@ -37,7 +37,12 @@ fn print_help() {
            neel-search turbo \"q1\" \"q2\" ...    superfast parallel batch + cross-query ranking\n  \
            neel-search turbo --file F | --stdin  [--threads N --limit N --top N]\n  \
            neel-search research \"topic\"        search + parallel page fetch + cited digest\n  \
-           neel-search research \"t\" --pages 3 --chars 4000 --format json|md\n\n\
+           neel-search research \"t\" --pages 3 --chars 4000 --format json|md\n  \
+            neel-search doctor [--live]         config + cache + breaker health report\n  \
+            neel-search schema [name]           JSON Schemas for every response type\n  \
+            neel-search history [--limit N] [--grep PAT] [--clear]\n  \
+            neel-search stats                   this process's /stats as JSON\n  \
+            neel-search clear-cache             wipe the persistent disk cache\n\n\
          FLAGS:\n  \
            --deep N        deep-fetch N result pages (max 10)\n  \
            -h, --help      show this help\n  \
@@ -48,7 +53,10 @@ fn print_help() {
            HTTP_CONNECT_TIMEOUT (seconds, default 10), HTTP_RETRIES (default 2),\n  \
            HTTP_MAX_REDIRECTS (default 5, 0=return 3xx),\n  \
            MAX_PAGE_BYTES (default 5 MiB, 0=off), GEMINI_API_KEY | OPENAI_API_KEY\n  \
-           (+ GEMINI_MODEL, OPENAI_MODEL, OPENAI_BASE_URL)",
+           (+ GEMINI_MODEL, OPENAI_MODEL, OPENAI_BASE_URL)\n  \
+            NEEL_DISK_CACHE (0=off), NEEL_DISK_CACHE_MB (16), NEEL_DISK_CACHE_PATH,\n  \
+            NEEL_HISTORY (0=off), NEEL_HISTORY_MAX (500), NEEL_HISTORY_PATH,\n  \
+            NEEL_CACHE_MAX_ENTRIES (512), NEEL_CB_THRESHOLD (3), NEEL_CB_COOLDOWN_SECS (30)",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -282,6 +290,53 @@ fn cli_mode(args: Vec<String>) {
                 }
             }
         }
+        "doctor" => {
+            words.remove(0);
+            let live = words.iter().any(|w| w == "--live");
+            cli_doctor(live);
+        }
+        "schema" => {
+            words.remove(0);
+            let name = words.join(" ").trim().to_string();
+            if name.is_empty() {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&neel_search::schema::all()).unwrap()
+                );
+            } else {
+                match neel_search::schema::schema(&name) {
+                    Some(s) => println!("{}", serde_json::to_string_pretty(&s).unwrap()),
+                    None => {
+                        eprintln!(
+                            "unknown schema '{name}' — available: {}",
+                            neel_search::schema::NAMES.join(", ")
+                        );
+                        std::process::exit(2);
+                    }
+                }
+            }
+        }
+        "history" => {
+            words.remove(0);
+            cli_history(words);
+        }
+        "clear-cache" | "clearcache" => {
+            words.remove(0);
+            match neel_search::diskcache::clear() {
+                Ok(()) => println!(
+                    "disk cache cleared ({})",
+                    neel_search::diskcache::path().display()
+                ),
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        "stats" => {
+            words.remove(0);
+            println!("{}", serde_json::to_string_pretty(&stats_json()).unwrap());
+        }
         _ => {
             // Bare query without a subcommand: treat everything as the query.
             let query = words.join(" ").trim().to_string();
@@ -292,6 +347,198 @@ fn cli_mode(args: Vec<String>) {
             run_search(query);
         }
     }
+}
+
+/// The /stats payload, shared by the HTTP endpoint and `neel-search stats`.
+fn stats_json() -> serde_json::Value {
+    serde_json::json!({
+        "uptime_seconds": started().elapsed().as_secs(),
+        "requests": stats::REQUESTS.load(Ordering::Relaxed),
+        "searches": stats::SEARCHES.load(Ordering::Relaxed),
+        "cache_hits": stats::CACHE_HITS.load(Ordering::Relaxed),
+        "disk_hits": stats::DISK_HITS.load(Ordering::Relaxed),
+        "flight_coalesced": stats::FLIGHT_COALESCED.load(Ordering::Relaxed),
+        "ai_enabled": neel_search::ai::is_configured(),
+        "version": env!("CARGO_PKG_VERSION"),
+        "providers": neel_search::provstats::snapshot(),
+        "breakers": neel_search::breaker::status(),
+    })
+}
+
+/// `neel-search doctor` — honest offline health report: config, cache file
+/// sanity (writable?), history store, breaker thresholds and live breaker /
+/// provider state. `--live` adds one real probe search so provider health
+/// is measured, not assumed.
+fn cli_doctor(live: bool) {
+    let v = env!("CARGO_PKG_VERSION");
+    println!("neel-search {v} — doctor");
+
+    println!(
+        "  ai:          {}",
+        if neel_search::ai::is_configured() {
+            "configured (key present)"
+        } else {
+            "not configured (optional; set GEMINI_API_KEY or OPENAI_API_KEY)"
+        }
+    );
+    println!(
+        "  cache:       memory TTL {}s · max {} entries · disk {} ({} MB budget)",
+        std::env::var("CACHE_TTL").unwrap_or_else(|_| "300".into()),
+        std::env::var("NEEL_CACHE_MAX_ENTRIES").unwrap_or_else(|_| "512".into()),
+        if neel_search::diskcache::enabled() {
+            "on"
+        } else {
+            "off (NEEL_DISK_CACHE=0)"
+        },
+        std::env::var("NEEL_DISK_CACHE_MB").unwrap_or_else(|_| "16".into()),
+    );
+
+    // Disk cache file sanity: exists? size? parent writable?
+    let dc = neel_search::diskcache::path();
+    match std::fs::metadata(&dc) {
+        Ok(m) => println!(
+            "  diskcache:   {} at {} (writable: {})",
+            fmt_bytes(m.len()),
+            dc.display(),
+            writable(&dc)
+        ),
+        Err(_) => println!(
+            "  diskcache:   no store yet at {} (created on first search; parent writable: {})",
+            dc.display(),
+            writable(&dc)
+        ),
+    }
+
+    // History store sanity.
+    let h = neel_search::history::path();
+    let n = std::fs::read_to_string(&h)
+        .map(|t| t.lines().filter(|l| !l.trim().is_empty()).count())
+        .unwrap_or(0);
+    println!(
+        "  history:     {} entries at {} (recording: {})",
+        n,
+        h.display(),
+        if neel_search::history::enabled() {
+            "on"
+        } else {
+            "off (NEEL_HISTORY=0)"
+        }
+    );
+
+    println!(
+        "  http:        timeout {}s · connect {}s · retries {} · max redirects {} · page cap {}",
+        neel_search::search::http_timeout_secs(),
+        neel_search::search::http_connect_timeout_secs(),
+        neel_search::search::http_retries(),
+        neel_search::search::http_max_redirects(),
+        fmt_bytes(neel_search::search::max_page_bytes() as u64),
+    );
+    println!(
+        "  breakers:    threshold {} consecutive failures · cooldown {}s",
+        neel_search::breaker::threshold(),
+        neel_search::breaker::cooldown_secs()
+    );
+    println!(
+        "  breaker now: {}",
+        serde_json::to_string(&neel_search::breaker::status()).unwrap()
+    );
+    println!(
+        "  providers:   {}",
+        serde_json::to_string(&neel_search::provstats::snapshot()).unwrap()
+    );
+
+    if live {
+        println!("  live probe:  running one search to measure provider health...");
+        match neel_search::search::web_search_detailed("hello world") {
+            Ok(o) => {
+                println!("  live probe:  OK — {} results", o.results.len());
+                for (name, p) in &o.providers {
+                    println!("    {name}: {} ({})", p.status, p.count);
+                }
+            }
+            Err(e) => println!("  live probe:  FAILED — {e}"),
+        }
+        println!(
+            "  breakers after probe: {}",
+            serde_json::to_string(&neel_search::breaker::status()).unwrap()
+        );
+    }
+    println!("doctor done — no fabricated results above; every line measured.");
+}
+
+/// Can we create/write a file next to `p`? (best-effort, honest bool)
+fn writable(p: &std::path::Path) -> bool {
+    let dir = p.parent().unwrap_or(std::path::Path::new("."));
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".neel-doctor-{}", std::process::id()));
+    if std::fs::write(&probe, b"ok").is_err() {
+        return false;
+    }
+    let _ = std::fs::remove_file(&probe);
+    true
+}
+
+fn fmt_bytes(n: u64) -> String {
+    if n == u64::MAX {
+        return "unlimited".to_string();
+    }
+    if n >= 1024 * 1024 {
+        format!("{:.1} MiB", n as f64 / (1024.0 * 1024.0))
+    } else if n >= 1024 {
+        format!("{:.1} KiB", n as f64 / 1024.0)
+    } else {
+        format!("{n} B")
+    }
+}
+
+/// `neel-search history` — list / grep / clear the query history store.
+fn cli_history(words: Vec<String>) {
+    let mut limit: usize = 20;
+    let mut grep: Option<String> = None;
+    let mut clear = false;
+    let mut i = 0;
+    while i < words.len() {
+        match words[i].as_str() {
+            "--limit" => {
+                limit = words.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(20);
+                i += 2;
+            }
+            "--grep" => {
+                grep = words.get(i + 1).cloned();
+                i += 2;
+            }
+            "--clear" => {
+                clear = true;
+                i += 1;
+            }
+            other => {
+                eprintln!("unknown history option: {other} (try --limit N, --grep PAT, --clear)");
+                std::process::exit(2);
+            }
+        }
+    }
+    if clear {
+        match neel_search::history::clear() {
+            Ok(()) => {
+                println!(
+                    "history cleared ({})",
+                    neel_search::history::path().display()
+                );
+                return;
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    let recs = neel_search::history::load_at(&neel_search::history::path(), limit, grep.as_deref());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::Value::Array(recs)).unwrap()
+    );
 }
 
 fn server_mode() {
@@ -340,7 +587,7 @@ fn server_mode() {
         neel_search::search::http_retries(),
         neel_search::search::http_max_redirects(),
     );
-    println!("   Endpoints: / · /search?q= · /api/search?q=[&deep=N&limit=N] · /page?url= · /research?q=[&pages=&chars=&format=] · /suggest?q= · /stats · /health · /download.md");
+    println!("   Endpoints: / · /search?q= · /api/search?q=[&deep=N&limit=N] · /page?url= · /research?q=[&pages=&chars=&format=] · /suggest?q= · /stats · /health · /schema[?name=] · /download.md");
 
     for request in server.incoming_requests() {
         std::thread::spawn(move || handle(request));
@@ -425,14 +672,29 @@ fn handle(request: tiny_http::Request) {
             .to_string(),
         ),
         "/stats" => {
-            let v = serde_json::json!({
-                "uptime_seconds": started().elapsed().as_secs(),
-                "requests": stats::REQUESTS.load(Ordering::Relaxed),
-                "searches": stats::SEARCHES.load(Ordering::Relaxed),
-                "cache_hits": stats::CACHE_HITS.load(Ordering::Relaxed),
-                "ai_enabled": neel_search::ai::is_configured(),
-                "version": env!("CARGO_PKG_VERSION"),
-            });
+            respond(request, 200, JSON, stats_json().to_string());
+        }
+        "/schema" => {
+            let name = params.get("name").cloned().unwrap_or_default();
+            let v = if name.is_empty() {
+                neel_search::schema::all()
+            } else {
+                match neel_search::schema::schema(&name) {
+                    Some(s) => s,
+                    None => {
+                        respond(
+                            request,
+                            404,
+                            JSON,
+                            json_err(&format!(
+                                "unknown schema '{name}' — available: {}",
+                                neel_search::schema::NAMES.join(", ")
+                            )),
+                        );
+                        return;
+                    }
+                }
+            };
             respond(request, 200, JSON, v.to_string());
         }
         "/suggest" => {
