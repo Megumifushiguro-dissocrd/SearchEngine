@@ -1,6 +1,8 @@
 include Cargo.toml
 include Cargo.lock
 include README.md
+include before.md
+include after.md
 include TUTORIAL.md
 include SETUP.md
 include AFK.md
