@@ -21,6 +21,7 @@ include test_multishard.py
 include test_turbo.py
 include test_kittenbridge.py
 include test_research.py
+include test_ops.py
 recursive-include src *.rs
 recursive-include examples *
 recursive-include scripts *.sh

@@ -137,6 +137,80 @@ class NeelSearchEngine:
             return {"topic": str(topic), "markdown": proc.stdout}
         return json.loads(proc.stdout)
 
+    # ---- ops surface (0.2.9+): thin shims over the native CLI ----
+
+    def schema(self, name: str | None = None):
+        """JSON Schemas (draft-07) for every response type the engine emits.
+
+        name=None -> {schema_name: schema} for all schemas; otherwise a
+        single schema dict. Raises RuntimeError for unknown names (the CLI
+        lists the available ones). Validate your integration's output
+        instead of guessing field names.
+        """
+        args = [self.binary, "schema"]
+        if name:
+            args.append(str(name))
+        return self._run_json(args, "schema failed")
+
+    def history(self, limit: int = 20, grep: str | None = None) -> list:
+        """Queries this engine ran recently (newest first).
+
+        Needs history recording (NEEL_HISTORY=1, the default). grep is a
+        case-insensitive substring filter on the query text. Returns a list
+        of {ts, kind, query, count, top, providers} records.
+        """
+        args = [self.binary, "history", "--limit", str(max(1, int(limit)))]
+        if grep:
+            args += ["--grep", str(grep)]
+        return self._run_json(args, "history failed")
+
+    def stats(self) -> dict:
+        """Counters for this engine process: requests, searches, memory +
+        disk cache hits, coalesced flights, per-provider latency stats and
+        circuit-breaker states."""
+        return self._run_json([self.binary, "stats"], "stats failed")
+
+    def doctor(self, live: bool = False) -> str:
+        """Honest offline health report as text: config, cache file sanity,
+        history store, breaker thresholds and live breaker/provider state.
+        live=True adds one real probe search so provider health is measured,
+        not assumed."""
+        args = [self.binary, "doctor"]
+        if live:
+            args.append("--live")
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout)
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.strip() or "doctor failed")
+        return proc.stdout
+
+    def clear_cache(self) -> dict:
+        """Wipe the persistent disk cache (the memory cache dies with the
+        process anyway). Returns {"cleared": True, "message": ...}."""
+        proc = subprocess.run(
+            [self.binary, "clear-cache"], capture_output=True, text=True, timeout=self.timeout
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.strip() or "clear-cache failed")
+        return {"cleared": True, "message": proc.stdout.strip()}
+
+    def clear_history(self) -> dict:
+        """Wipe the query history store. Returns {"cleared": True, "message": ...}."""
+        proc = subprocess.run(
+            [self.binary, "history", "--clear"],
+            capture_output=True,
+            text=True,
+            timeout=self.timeout,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.strip() or "history clear failed")
+        return {"cleared": True, "message": proc.stdout.strip()}
+
+    def _run_json(self, args: list, fail_msg: str):
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout)
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.strip() or fail_msg)
+        return json.loads(proc.stdout)
+
     def _run(self, mode: str, arg: str, deep: int = 0) -> dict:
         args = [self.binary, mode, arg]
         if mode == "search" and deep > 0:
