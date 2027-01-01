@@ -1287,3 +1287,14 @@ went with **0.3.0** (proper minor bump). Decided everything else alone.
 ### Release
 - 0.3.0 bump + tag next; CI → PyPI → fresh-venv verification → ACTIVITY
   final note.
+
+### 0.3.0 release verified (Session 21, continued)
+- CI run 53185531347: all jobs green (test → x86_64/aarch64 wheels + sdist →
+  trusted publishing). PyPI JSON latest=0.3.0; simple index lagged ~1 min
+  (first pip attempt resolved 0.2.9 — the usual retry pattern worked).
+- Fresh-venv smoke: `pip install NeelSearchEngine==0.3.0` → 0.3.0;
+  `.schema()` = 10 schemas incl. `rules`; `.stats()` rule_code 1299;
+  `.doctor()` honest text; LIVE search rule_code **1299**, 19 results,
+  bing-rss/duckduckgo-lite/wikipedia all `ok`; KittenBridge ask()
+  rule_code 1299; MultiShard.shard_report present.
+- Live server on this box: 0.3.0, /health rule_code 1299.
