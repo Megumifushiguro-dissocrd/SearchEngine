@@ -20,7 +20,9 @@ why in the `providers` map, and never fabricates results.
 - ♾️ **No artificial limits** — no engine-imposed result cap by default (optional `MAX_RESULTS`); each provider's current result page is merged (~10 Bing, ~10 DuckDuckGo, 5 Wikipedia; pagination is not implemented). Full page fetching works for any length, with a 5 MiB body safety cap (`MAX_PAGE_BYTES=0` disables it)
 - 📄 **Page fetcher** — `GET /page?url=...` returns JSON `{url, title, text, truncated}` with scripts/styles stripped, redirects followed, and final URL reported
 - 🕳️ **Deep mode** — `?deep=N` / `--deep N` fetches the top N result pages (max 10) in parallel and feeds excerpts to the AI
-- ⚡ **In-memory cache** — repeat queries answered instantly (`CACHE_TTL`, default 300s; keyed by query + limit + deep mode; bounded to 512 entries)
+- ⚡ **Two-level cache** — repeat queries answered instantly from memory (`CACHE_TTL`, default 300s; bounded to `NEEL_CACHE_MAX_ENTRIES`, default 512) **and** from a persistent disk store (`NEEL_DISK_CACHE_MB`, default 16) that survives restarts — measured 1.13 s → 0.27 s for the same query in a fresh process
+- 🔁 **Single-flight coalescing** — identical *concurrent* queries share one provider run; duplicate callers wait for the shared result instead of re-hitting the providers (fewer redundant calls, fewer rate limits)
+- ⏹️ **Per-provider circuit breaker** — after `NEEL_CB_THRESHOLD` (default 3) consecutive failures a provider is paused for `NEEL_CB_COOLDOWN_SECS` (default 30) with an honest "circuit open" status, then probed again automatically
 - 🤖 **AI answers** — optional cited summaries via Google Gemini or any OpenAI-compatible API; prompt restricts answers to retrieved sources and disclaims outside knowledge
 - 😴 **AFK core policy** — optional `neel_afk.py` daemon detects engine idle time, pins `neel-search` to the best CPU core(s), attempts to sleep weaker cores, wakes/restores on activity, and writes JSON status/index/LLM context into a configurable directory (see [AFK.md](AFK.md))
 - 🧩 **MultiShard sharding — native Rust** — `src/multishard.rs` / `neel-multishard` spreads searches across named shards (default **10 searches and 10 MB result budget per shard**), scales further shards with `Sharding: "unlimited"`, lets idle shards sleep after a timeout and wake on demand, and writes shard logs only when `MultiShard_log` is set. `MultiShard.py` is a thin compatibility shim over the native binary
@@ -28,9 +30,10 @@ why in the `providers` map, and never fabricates results.
 - 🏷️ **Named multi entries** — `Multi1_name` / `Multi1_description`, `Multi2_name` / `Multi2_description`, plus default `Description`, are exposed in shard status and LLM context
 - 🤖 **On-device LLM** — run Ollama/llama.cpp/LM Studio locally and wire it to `neel-search`, `SearchAfk`, and `MultiShard`; no paid key required (see [SETUP.md](SETUP.md))
 - 📊 **Load & resource benchmark** — `neel_afk.py --benchmark` measures low-load vs high-load searching (CPU, memory, disk/storage, engine RSS/threads, latency) and saves `benchmark.json`
+- 📜 **Query history + ops tools** — bounded local history (`neel-search history`), `neel-search doctor` honest health report, `neel-search schema` JSON Schemas for every response type, `neel-search clear-cache`, and a richer `/stats` (per-provider latency, breaker states, disk hits)
 - 🧩 **Every interface** — web UI, JSON API (CORS-open), native Rust CLI (`neel-search`, `neel-multishard`), Rust library, Python wrappers (`neelsearch`, `SearchEngine.SearchAfk`, `MultiShard` shim)
-- 🧪 **Unit tests** — `cargo test` covers parsers, URL validation, dedupe, provider merge/reporting, and HTML/entity handling; `test_neel_afk.py` + `test_multishard.py` cover the Python services
-- 🪶 **Tiny stack** — `tiny_http` + `ureq` + `scraper`, single stripped binary, no database
+- 🧪 **Unit tests** — `cargo test` (82) covers parsers, URL validation, dedupe, provider merge/reporting, breaker/single-flight/disk-cache/history/schema logic; Python `unittest` (65) covers the wrappers and services — all mocked, no network needed in CI
+- 🪶 **Tiny stack** — `tiny_http` + `ureq` + `scraper`, single stripped ~4.2 MB binary, no database; thin-LTO release profile keeps compiles fast without giving up runtime speed
 
 ## Tutorial & examples
 
@@ -94,6 +97,11 @@ cargo build --release
 | `OPENAI_API_KEY` | Enable OpenAI-compatible answers | — |
 | `OPENAI_MODEL` | Model name | `gpt-4o-mini` |
 | `OPENAI_BASE_URL` | Base URL for OpenAI-compatible APIs | `https://api.openai.com/v1` |
+| `NEEL_DISK_CACHE` | Persistent disk cache (`0` disables) | on |
+| `NEEL_DISK_CACHE_MB` / `NEEL_DISK_CACHE_PATH` | Disk cache budget / store path | `16` / `~/.cache/neelsearch/cache.jsonl` |
+| `NEEL_CACHE_MAX_ENTRIES` | Memory-cache entry cap (lower on tiny devices) | `512` |
+| `NEEL_HISTORY` / `NEEL_HISTORY_MAX` / `NEEL_HISTORY_PATH` | Query history recording / entry cap / store path | on / `500` / `~/.neelsearch/history.jsonl` |
+| `NEEL_CB_THRESHOLD` / `NEEL_CB_COOLDOWN_SECS` | Circuit breaker trip threshold / pause length | `3` / `30` |
 
 If no AI key is set, the engine still works — it just returns scraped results
 without the AI answer box.
@@ -108,7 +116,8 @@ without the AI answer box.
 | `GET /page?url=...` | JSON `{url, title, text, truncated}` — readable text of any page |
 | `GET /suggest?q=...` | JSON `{query, suggestions[]}` |
 | `GET /health` | `{status, version, ai_enabled}` |
-| `GET /stats` | `{uptime_seconds, requests, searches, cache_hits, ...}` |
+| `GET /stats` | `{uptime_seconds, requests, searches, cache_hits, disk_hits, flight_coalesced, providers{calls,avg_ms,...}, breakers{state,...}, ...}` |
+| `GET /schema[?name=...]` | JSON Schemas (draft-07) for every response type |
 
 All API responses are CORS-open (`Access-Control-Allow-Origin: *`) for easy
 browser/app use. Errors are JSON `{"error": "..."}` with appropriate status

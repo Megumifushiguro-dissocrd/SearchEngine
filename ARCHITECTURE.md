@@ -98,21 +98,27 @@ data = engine.search("rust release")
 
 | File | Role | Key facts |
 |---|---|---|
-| `search.rs` | provider layer + HTTP | 3 providers; shared `OnceLock<Agent>`; retries/backoff; `fetch_page()`; `dedupe_key()`; DDG challenge detection |
-| `lib.rs` | engine API | `NeelSearchEngine` struct; cache; `ask`/`ask_deep` (deep fetches top-N pages in parallel into AI context); provider counts recomputed after truncation |
-| `main.rs` | CLI + server | modes: bare query / `search` / `page` / `turbo` / `research`; HTTP routes `/api/search /page /research /suggest /health /stats /download.md`; binds 127.0.0.1 only; friendly bind-conflict error (exit 1, no panic) |
+| `search.rs` | provider layer + HTTP | 3 providers; shared `OnceLock<Agent>`; retries/backoff; `fetch_page()`; `dedupe_key()`; DDG challenge detection; every provider call wrapped in `provider_call()` = circuit breaker + observability; `web_search_detailed` wrapped in single-flight |
+| `lib.rs` | engine API | `NeelSearchEngine` struct; two-level cache (memory + disk); `ask`/`ask_deep` (deep fetches top-N pages in parallel into AI context); provider counts recomputed after truncation; best-effort history recording |
+| `main.rs` | CLI + server | modes: bare query / `search` / `page` / `turbo` / `research` / `doctor` / `schema` / `history` / `stats` / `clear-cache`; HTTP routes `/api/search /page /research /suggest /health /stats /schema /download.md`; binds 127.0.0.1 only; friendly bind-conflict error (exit 1, no panic) |
 | `turbo.rs` | parallel batch | `run_pool` (channel-per-worker, round-robin split, order restored by index); `aggregate`: global dedupe, **ranked_top by cross-query hits**, latency percentiles, throughput qps; ≤500 queries; threads 1–16 |
 | `research.rs` | cited digests | `plan(pages,len)` → include/fetch counts; fetches top pages **via the turbo pool**; per-source honesty (`page.ok/error/null`); JSON (`neel-research/v1`) or Markdown |
 | `multishard.rs` + `src/bin/neel-multishard.rs` | Discord-style sharding | config: `Sharding` (count or unlimited), `MultiShard_capacity` (10/shard/wave), named shards (`Multi1_name`...); waves = `shards × capacity`; round-robin assignment; `plan()` previews the exact divide; shard states sleeping/active + idle watchdog (`MultiShard_sleep_after`, falls back to `Afk_time`); RAM guard (95% → exit 137); `--stdio` JSON-lines mode for Python |
 | `ai.rs` | optional LLM answers | Gemini/OpenAI-compatible; results-only prompt with citations |
 | `util.rs` | string helpers | percent-encode/decode (`+` handling), HTML escaping, whitespace collapse |
-| `render.rs` / `stats.rs` | HTML UI / counters | server pages; requests/searches/cache-hits counters behind `/stats` |
+| `render.rs` / `stats.rs` | HTML UI / counters | server pages; requests/searches/cache-hits/**disk-hits/flight-coalesced** counters behind `/stats` |
+| `breaker.rs` | per-provider circuit breaker | `NEEL_CB_THRESHOLD` (3) consecutive failures → provider paused `NEEL_CB_COOLDOWN_SECS` (30) with honest "circuit open" error; half-open probe auto-recovers; atomic state, injectable clock in tests |
+| `provstats.rs` | provider observability | per-provider calls/ok/empty/error + avg/max latency + last error (truncated 300 chars); powers `/stats` + `doctor` |
+| `singleflight.rs` | query coalescing | identical concurrent queries share ONE provider run (Condvar waiters); panicking compute becomes an honest error — waiters never hang; completed flights removed so later queries start fresh |
+| `diskcache.rs` | persistent cache | JSONL store, TTL = `CACHE_TTL`, budget `NEEL_DISK_CACHE_MB` (16) with atomic half-compaction; corrupt lines skipped; best-effort — a search NEVER fails because of the disk |
+| `history.rs` | query history | bounded JSONL (`NEEL_HISTORY_MAX` 500, keeps newest half); grep filter; records search/turbo/research runs; best-effort |
+| `schema.rs` | JSON Schemas | draft-07 schemas for all 8 response types (`neel-search schema`, `/schema`) so AI integrations validate instead of guess |
 
 ### Python layer (thin by design)
 
 | File | Role | Key facts |
 |---|---|---|
-| `neelsearch.py` | `NeelSearchEngine` class | binary discovery order: `NEEL_SEARCH_BIN` env → bundled `neel_search_bin` → repo `target/` → PATH; `search/page/turbo/research` = subprocess + JSON + `RuntimeError(stderr)`; single-string queries coerced to one query |
+| `neelsearch.py` | `NeelSearchEngine` class | binary discovery order: `NEEL_SEARCH_BIN` env → bundled `neel_search_bin` → repo `target/` → PATH; `search/page/turbo/research` = subprocess + JSON + `RuntimeError(stderr)`; single-string queries coerced to one query; 0.2.9 ops shims: `schema/history/stats/doctor/clear_cache/clear_history` |
 | `MultiShard.py` | sharding facade | spawns `neel-multishard --config … --stdio` **once** (persistent process = shared shard state); JSON-lines `_request`; op-level errors raise (stale-binary protection); `search_many(merge=True)` → dict with `shard_counts`; `plan()` preview; `shard_counts_of(out)` never KeyErrors; config accepts path/dict/AfkConfig |
 | `SearchEngine.py` | `SearchAfk` | `neel_afk.AfkController` + a `MultiShard` from the SAME config → one file controls AFK policy and sharding; `shutdown()` restores policy + closes shards |
 | `KittenBridge.py` | OPTIONAL LLM bridge | `ask()` = engine search → numbered-results prompt ("answer ONLY from these, cite [n]") → LLM (`none`/`device`=Ollama-style/`api`=OpenAI-style) → `{answer, citations, error}`; HTTP `POST /bridge` server on 127.0.0.1:8090; friendly bind error |
@@ -122,7 +128,7 @@ data = engine.search("rust release")
 
 | File | Role |
 |---|---|
-| `pyproject.toml` | distribution `NeelSearchEngine`; 5 Python modules; 3 console scripts (`neel-search`, `neel-multishard`, `neel-afk`); requires-python ≥3.10 |
+| `pyproject.toml` | distribution `NeelSearchEngine`; 5 Python modules; 3 console scripts (`neel-search`, `neel-multishard`, `neel-afk`); requires-python ≥3.10. Release profile: `lto = "thin"` + `codegen-units = 4` (faster compiles, near-identical runtime) + `strip = true` |
 | `setup.py` | custom build: runs `cargo build --release --locked`, bundles both binaries into `neel_search_bin/` (mode 755) → **prebuilt wheels need no Rust**; platform tag `manylinux_2_34_<arch>`; `_cargo_missing_message()` prints Termux/rustup fixes |
 | `MANIFEST.in` | sdist contents (sources, docs, tests, configs, examples) |
 | `scripts/build_package.sh` | local builds via `.buildvenv` (modern toolchain → PEP 503 normalized filenames; PyPI rejects anything else) |

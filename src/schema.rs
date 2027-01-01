@@ -4,13 +4,14 @@
 
 use serde_json::{json, Value};
 
-pub const NAMES: [&str; 8] = [
+pub const NAMES: [&str; 9] = [
     "search-response",
     "page",
     "turbo-report",
     "research-digest",
     "shard-plan",
     "shard-merge",
+    "watch-report",
     "stats",
     "error",
 ];
@@ -126,6 +127,23 @@ pub fn schema(name: &str) -> Option<Value> {
                 "providers": {"type": "object"},
             }),
             &["count", "results", "search_count", "shard_counts", "errors"],
+        ),
+        "watch-report" => draft(
+            "neel-watch/v1 report",
+            json!({
+                "schema": {"const": "neel-watch/v1"},
+                "query": {"type": "string"},
+                "interval_s": {"type": "integer"},
+                "polls_requested": {"type": "integer"},
+                "polls_run": {"type": "integer"},
+                "first_count": {"type": "integer"},
+                "latest_count": {"type": "integer"},
+                "total_added": {"type": "integer"},
+                "total_removed": {"type": "integer"},
+                "per_poll": {"type": "array", "items": {"type": "object", "required": ["poll", "ts", "count", "ok"], "properties": {"poll": {"type": "integer"}, "ts": {"type": "integer"}, "count": {"type": "integer"}, "added": {"type": "integer"}, "removed": {"type": "integer"}, "ok": {"type": "boolean"}, "error": {"type": ["string", "null"]}}}},
+                "providers_last": {"type": "object"},
+            }),
+            &["schema", "query", "polls_run", "per_poll"],
         ),
         "stats" => draft(
             "/stats endpoint",

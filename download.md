@@ -114,6 +114,11 @@ for r in data["results"]:
 | `.page(url)` | `{url (final, after redirects), title, text, truncated}` | readable text; body capped by `MAX_PAGE_BYTES` (5 MiB default) |
 | `.turbo(queries, threads=4, limit=5, top=20)` | `neel-turbo/v1` report: `wall_seconds, throughput_qps, queries_ok/empty/error, results_total, unique_results, latency_s{avg,min,p50,p95,max}, providers, ranked_top[{url,title,hits,engines,queries,snippet}], per_query[...]` | parallel batch in the Rust pool; ≤500 queries; threads 1–16; `limit=0` unlimited |
 | `.research(topic, pages=3, chars=4000, fmt="json")` | `neel-research/v1` report: `{topic, count, sources[{n,title,url,engine,snippet,page{ok,title,url,excerpt,truncated,elapsed_s}\|{ok:false,error}\|null}], stats{wall_seconds,pages_ok,pages_failed,providers}}`; `fmt="md"` → `{topic, markdown}` | searches, fetches top `pages` pages **in parallel**, quotes excerpts; `pages=0` = snippet-only digest of top 5 |
+| `.schema(name=None)` | all 9 JSON Schemas (draft-07), or one by name (`search-response`, `page`, `turbo-report`, `research-digest`, `shard-plan`, `shard-merge`, `watch-report`, `stats`, `error`) | validate your integration's output instead of guessing field names |
+| `.history(limit=20, grep=None)` | list of `{ts, kind, query, count, top, providers}` records, newest first | what the engine ran recently (`NEEL_HISTORY`, on by default) |
+| `.stats()` | `{requests, searches, cache_hits, disk_hits, flight_coalesced, providers{calls,ok,empty,error,avg_ms,max_ms,last_error}, breakers{state,consecutive_failures}, version}` | per-process counters + per-provider latency + circuit-breaker states |
+| `.doctor(live=False)` | raw text health report | config, cache-file sanity, history store, breaker thresholds/state; `live=True` adds one real probe search |
+| `.clear_cache()` / `.clear_history()` | `{cleared: true, message}` | wipe the disk cache / history store |
 
 Failures: all raise `RuntimeError` with the honest CLI stderr.
 
@@ -172,6 +177,12 @@ neel-search search "query" [--deep N]      # JSON results
 neel-search page <url>                     # JSON readable text
 neel-search turbo "q1" "q2" | --file F | --stdin [--threads N --limit N --top N]
 neel-search research "topic" [--pages 3 --chars 4000 --format json|md]
+neel-search doctor [--live]                # honest config/cache/breaker health report
+neel-search schema [name]                  # JSON Schemas for every response type
+neel-search history [--limit N] [--grep PAT] [--clear]
+neel-search stats                          # this process's counters as JSON
+neel-search clear-cache                    # wipe the persistent disk cache
+neel-search watch "query" [--interval S --times N] [--json]   # poll + diff over time
 neel-search                                # server: UI + JSON API on 127.0.0.1:8080 (PORT env)
 neel-multishard --config C [--status | -q Q -q Q --merge --limit N]
 neel-afk --config C [--status | --init-config P | --force | --once | --benchmark[-live]]
@@ -185,7 +196,9 @@ python3 KittenBridge.py [--serve --port 8090 | --ask "..." --llm none|device|api
 | `GET /api/search?q=...[&limit=N&deep=N]` | JSON search report |
 | `GET /research?q=topic[&pages=N&chars=N&format=json\|md]` | JSON digest or raw Markdown |
 | `GET /page?url=...` | JSON page content (400 invalid URL, 502 upstream) |
-| `GET /suggest?q=...` · `GET /health` · `GET /stats` | autocomplete / liveness / counters |
+| `GET /suggest?q=...` · `GET /health` | autocomplete / liveness |
+| `GET /stats` | counters: requests, searches, cache + disk hits, coalesced flights, per-provider latency stats, breaker states |
+| `GET /schema[?name=...]` | JSON Schemas (draft-07) for every response type |
 | `GET /download.md` | **this guide** |
 | `GET /search?q=...` | HTML UI |
 
@@ -202,6 +215,10 @@ python3 KittenBridge.py [--serve --port 8090 | --ask "..." --llm none|device|api
 | `DEEP_PAGE_CHARS` | deep-mode page excerpt chars | `4000` |
 | `GEMINI_API_KEY` / `OPENAI_API_KEY` | engine AI answers (+`OPENAI_BASE_URL`, models) | — |
 | `KITTEN_LLM` / `KITTEN_DEVICE_LLM_URL` / `KITTEN_DEVICE_MODEL` | KittenBridge defaults | `none` / Ollama / `llama3.2` |
+| `NEEL_DISK_CACHE` / `NEEL_DISK_CACHE_MB` / `NEEL_DISK_CACHE_PATH` | persistent disk cache (survives restarts) | on / `16` / `~/.cache/neelsearch/cache.jsonl` |
+| `NEEL_CACHE_MAX_ENTRIES` | memory-cache entry cap (lower it on tiny devices) | `512` |
+| `NEEL_HISTORY` / `NEEL_HISTORY_MAX` / `NEEL_HISTORY_PATH` | query history recording | on / `500` / `~/.neelsearch/history.jsonl` |
+| `NEEL_CB_THRESHOLD` / `NEEL_CB_COOLDOWN_SECS` | circuit breaker: consecutive failures before pausing a provider / pause length | `3` / `30` |
 
 ## 7. Templates (copy-adapt — never invent beyond these)
 

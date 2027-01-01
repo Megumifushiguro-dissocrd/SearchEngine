@@ -25,7 +25,7 @@ const LITE_URL: &str = "https://lite.duckduckgo.com/lite/";
 const BING_URL: &str = "https://www.bing.com/search";
 const WIKI_URL: &str = "https://en.wikipedia.org/w/api.php";
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SearchResult {
     pub title: String,
     pub url: String,

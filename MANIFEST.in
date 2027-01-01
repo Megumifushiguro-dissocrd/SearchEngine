@@ -22,6 +22,7 @@ include test_turbo.py
 include test_kittenbridge.py
 include test_research.py
 include test_ops.py
+include test_ops_live.py
 recursive-include src *.rs
 recursive-include examples *
 recursive-include scripts *.sh

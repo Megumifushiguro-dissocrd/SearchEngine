@@ -167,6 +167,26 @@ def main() -> int:
           "| citations:", len(r2["citations"]),
           "(results are still real — rule R8: no LLM → null, never fake)")
 
+    # ---- 4) Ops surface: schema / history / stats / doctor (0.2.9) ---------
+    banner("4) Ops — schemas, history, stats, doctor (new in 0.2.9)")
+    schemas = engine.schema()
+    print("schema():", len(schemas), "schemas —", ", ".join(sorted(schemas)))
+    one = engine.schema("search-response")
+    print("schema('search-response') requires:", one["required"])
+    hist = engine.history(limit=3)
+    print(f"history(): {len(hist)} recent record(s) (newest first)")
+    for h in hist:
+        print(f"  - [{h['kind']}] {h['query'][:44]} ({h['count']} results)")
+    st = engine.stats()
+    print("stats(): version", st["version"], "| breakers:",
+          {k: v["state"] for k, v in st["breakers"].items()})
+    print("(counters like requests/searches are per-process — a fresh CLI")
+    print(" call starts at 0; the long-running server accumulates them)")
+    report = engine.doctor()
+    print("doctor() (first 4 lines):")
+    for line in report.splitlines()[:4]:
+        print("  " + line)
+
     srv.shutdown()
     banner("Demo complete — nothing above touched a real LLM or a real key.")
     return 0

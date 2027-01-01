@@ -42,7 +42,8 @@ fn print_help() {
             neel-search schema [name]           JSON Schemas for every response type\n  \
             neel-search history [--limit N] [--grep PAT] [--clear]\n  \
             neel-search stats                   this process's /stats as JSON\n  \
-            neel-search clear-cache             wipe the persistent disk cache\n\n\
+            neel-search clear-cache             wipe the persistent disk cache\n  \
+            neel-search watch \"query\" [--interval S --times N] [--json]   poll + diff results over time\n\n\
          FLAGS:\n  \
            --deep N        deep-fetch N result pages (max 10)\n  \
            -h, --help      show this help\n  \
@@ -337,6 +338,42 @@ fn cli_mode(args: Vec<String>) {
             words.remove(0);
             println!("{}", serde_json::to_string_pretty(&stats_json()).unwrap());
         }
+        "watch" => {
+            words.remove(0);
+            let mut interval: Option<u64> = None;
+            let mut times: Option<u32> = None;
+            let mut as_json = false;
+            let mut query_words: Vec<String> = Vec::new();
+            let mut i = 0;
+            while i < words.len() {
+                match words[i].as_str() {
+                    "--interval" => {
+                        interval = words.get(i + 1).and_then(|s| s.parse().ok());
+                        i += 2;
+                    }
+                    "--times" => {
+                        times = words.get(i + 1).and_then(|s| s.parse().ok());
+                        i += 2;
+                    }
+                    "--json" => {
+                        as_json = true;
+                        i += 1;
+                    }
+                    other => {
+                        query_words.push(other.to_string());
+                        i += 1;
+                    }
+                }
+            }
+            let query = query_words.join(" ").trim().to_string();
+            if query.is_empty() {
+                eprintln!(
+                    "usage: neel-search watch <query...> [--interval S] [--times N] [--json]"
+                );
+                std::process::exit(2);
+            }
+            cli_watch(&query, interval, times, as_json);
+        }
         _ => {
             // Bare query without a subcommand: treat everything as the query.
             let query = words.join(" ").trim().to_string();
@@ -490,6 +527,97 @@ fn fmt_bytes(n: u64) -> String {
         format!("{:.1} KiB", n as f64 / 1024.0)
     } else {
         format!("{n} B")
+    }
+}
+
+/// `neel-search watch` — poll a query over time, report what changed.
+/// The first poll is the baseline (no fake "additions"); failed polls are
+/// recorded honestly and the next successful poll diffs against the last
+/// good snapshot. Interval is clamped to >= NEEL watch::MIN_INTERVAL_SECS
+/// out of provider courtesy.
+fn cli_watch(query: &str, interval: Option<u64>, times: Option<u32>, as_json: bool) {
+    let interval = neel_search::watch::clamp_interval(interval);
+    let times = neel_search::watch::clamp_times(times);
+    let mut records: Vec<neel_search::watch::PollRecord> = Vec::new();
+    let mut prev: Vec<SearchResult> = Vec::new();
+    let mut providers_last = std::collections::BTreeMap::new();
+    let mut all_failed = true;
+    let mut have_baseline = false;
+    for n in 1..=times {
+        if n > 1 {
+            std::thread::sleep(std::time::Duration::from_secs(interval));
+        }
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        match neel_search::search::web_search_detailed(query) {
+            Ok(outcome) => {
+                all_failed = false;
+                providers_last = outcome.providers.clone();
+                // First SUCCESSFUL poll = baseline (no fake "additions");
+                // later polls diff against the last good snapshot (failed
+                // polls in between don't corrupt the diff).
+                let delta = if !have_baseline {
+                    have_baseline = true;
+                    neel_search::watch::WatchDelta {
+                        added: vec![],
+                        removed: vec![],
+                        kept: outcome.results.len(),
+                    }
+                } else {
+                    neel_search::watch::diff_polls(&prev, &outcome.results)
+                };
+                if !as_json {
+                    println!(
+                        "[poll {n}/{times}] {} results | +{} new, -{} gone (kept {})",
+                        outcome.results.len(),
+                        delta.added.len(),
+                        delta.removed.len(),
+                        delta.kept
+                    );
+                    for x in &delta.added {
+                        println!("  + {} | {}", x.title, x.url);
+                    }
+                    for x in &delta.removed {
+                        println!("  - {} | {}", x.title, x.url);
+                    }
+                }
+                records.push(neel_search::watch::PollRecord {
+                    poll: n as usize,
+                    ts,
+                    count: outcome.results.len(),
+                    added: delta.added.len(),
+                    removed: delta.removed.len(),
+                    ok: true,
+                    error: None,
+                });
+                prev = outcome.results;
+            }
+            Err(e) => {
+                if !as_json {
+                    println!("[poll {n}/{times}] error: {e}");
+                }
+                records.push(neel_search::watch::PollRecord {
+                    poll: n as usize,
+                    ts,
+                    count: 0,
+                    added: 0,
+                    removed: 0,
+                    ok: false,
+                    error: Some(e),
+                });
+            }
+        }
+    }
+    if as_json {
+        let report =
+            neel_search::watch::build_report(query, interval, times, &records, &providers_last);
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    }
+    if all_failed {
+        eprintln!("watch: every poll failed — nothing to report (no fabricated results)");
+        std::process::exit(1);
     }
 }
 

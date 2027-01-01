@@ -28,6 +28,7 @@ pub mod singleflight;
 pub mod stats;
 pub mod turbo;
 pub mod util;
+pub mod watch;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
