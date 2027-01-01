@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "NeelSearchEngine"
-version = "0.3.1"
+version = "0.3.2"
 description = "NeelSearchEngine — native Rust scraper search engine, MultiShard, AFK helpers and Python wrappers"
 readme = "README.md"
 requires-python = ">=3.10"
