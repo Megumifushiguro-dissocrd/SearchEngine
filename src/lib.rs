@@ -17,6 +17,7 @@
 
 pub mod ai;
 pub mod breaker;
+pub mod diskcache;
 pub mod multishard;
 pub mod provstats;
 pub mod research;
@@ -84,6 +85,16 @@ fn cache_ttl() -> Option<Duration> {
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(300);
     (secs > 0).then(|| Duration::from_secs(secs))
+}
+
+/// Max in-memory cache entries (NEEL_CACHE_MAX_ENTRIES, default 512).
+/// Low-spec devices can lower it (e.g. 128) to cut memory pressure.
+fn cache_max_entries() -> usize {
+    std::env::var("NEEL_CACHE_MAX_ENTRIES")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(512)
 }
 
 fn deep_page_chars() -> usize {
@@ -179,6 +190,23 @@ impl NeelSearchEngine {
             }
         }
 
+        // Disk cache (survives restarts — Android likes killing background
+        // processes): best-effort, TTL-aware, never fails a search.
+        if let Some(ttl) = cache_ttl() {
+            if diskcache::enabled() {
+                if let Some(val) = diskcache::get(&key, ttl.as_secs()) {
+                    if let Ok(mut resp) = serde_json::from_value::<SearchResponse>(val) {
+                        stats::DISK_HITS.fetch_add(1, Ordering::Relaxed);
+                        resp.query = query.to_string();
+                        if let Ok(mut map) = search_cache().lock() {
+                            map.insert(key.clone(), (Clock::now(), Arc::new(resp.clone())));
+                        }
+                        return Ok(resp);
+                    }
+                }
+            }
+        }
+
         // Start the instant-answer lookup concurrently with web scraping.
         let instant_q = query.to_string();
         let instant_handle =
@@ -244,10 +272,16 @@ impl NeelSearchEngine {
         };
 
         if let Some(ttl) = cache_ttl() {
+            if diskcache::enabled() {
+                if let Ok(val) = serde_json::to_value(&resp) {
+                    diskcache::put(&key, &val); // best-effort (before `key` is moved)
+                }
+            }
+            let max_entries = cache_max_entries();
             if let Ok(mut map) = search_cache().lock() {
-                if map.len() >= 512 {
+                if map.len() >= max_entries {
                     map.retain(|_, (at, _)| at.elapsed() < ttl);
-                    while map.len() >= 512 {
+                    while map.len() >= max_entries {
                         let oldest = map
                             .iter()
                             .min_by_key(|(_, (at, _))| *at)
