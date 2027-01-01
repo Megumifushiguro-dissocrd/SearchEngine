@@ -356,6 +356,7 @@ fn provider_call(
     if !crate::breaker::allow(name) {
         let err = crate::breaker::paused_error(name);
         crate::provstats::record(name, false, false, 0, Some(&err));
+        crate::netlogs::warning(&err); // breaker open — visible, honest
         return Err(err);
     }
     let t0 = std::time::Instant::now();
@@ -726,19 +727,47 @@ pub fn dedupe_key(url: &str) -> String {
         Some(p) => rest.split_at(p),
         None => (rest, ""),
     };
-    let lower_host = authority.to_ascii_lowercase();
-    let host = lower_host
-        .strip_prefix("www.")
-        .unwrap_or(lower_host.as_str());
+    // Perf (Session 22): only pay for lowercase copies when the input
+    // actually contains uppercase — behavior is identical to always
+    // lowercasing (covered by the dedupe tests below + watch tests).
+    let host_src = if authority.len() > 4
+        && authority
+            .get(..4)
+            .is_some_and(|p| p.eq_ignore_ascii_case("www."))
+    {
+        &authority[4..]
+    } else {
+        authority
+    };
+    let host_owned;
+    let host = if host_src.bytes().all(|b| !b.is_ascii_uppercase()) {
+        host_src
+    } else {
+        host_owned = host_src.to_ascii_lowercase();
+        &host_owned
+    };
     let (path, query) = match after_auth.split_once('?') {
         Some((p, q)) => (p.trim_end_matches('/'), Some(q)),
         None => (after_auth.trim_end_matches('/'), None),
     };
-    let scheme = scheme.to_ascii_lowercase();
-    match query {
-        Some(q) => format!("{scheme}{host}{path}?{q}"),
-        None => format!("{scheme}{host}{path}"),
+    let scheme_owned;
+    let scheme = if scheme.bytes().all(|b| !b.is_ascii_uppercase()) {
+        scheme
+    } else {
+        scheme_owned = scheme.to_ascii_lowercase();
+        &scheme_owned
+    };
+    let mut out = String::with_capacity(
+        scheme.len() + host.len() + path.len() + query.map_or(0, |q| q.len() + 1) + 1,
+    );
+    out.push_str(scheme);
+    out.push_str(host);
+    out.push_str(path);
+    if let Some(q) = query {
+        out.push('?');
+        out.push_str(q);
     }
+    out
 }
 
 /// Fetch any page and return its readable text (scripts/styles stripped).
@@ -1361,6 +1390,42 @@ mod tests {
         assert!(
             err.contains("fetch failed for http://neel-does-not-exist-xyz.invalid"),
             "{err}"
+        );
+    }
+
+    /// Micro-bench for dedupe_key (perf work, Session 22): prints timing,
+    /// asserts behavior. `#[ignore]` so normal runs stay fast; run with:
+    /// `cargo test --locked dedupe_bench -- --ignored --nocapture`.
+    /// Session 22 finding: allocation-skipping is behavior-identical and
+    /// helps lowercase (common) URLs; on adversarial mixed-case input the
+    /// branch checks cost as much as the saved copies — either way
+    /// deduping is sub-millisecond vs ~1s network calls (not the
+    /// bottleneck; the real speed levers are shard count, single-flight,
+    /// and the disk cache).
+    #[test]
+    #[ignore]
+    fn dedupe_bench() {
+        let urls: Vec<String> = (0..200_000)
+            .map(|i| {
+                format!(
+                    "https://www.EXAMPLE-{}.com/Some/Path-{}?q=neel+madan#frag",
+                    i % 97,
+                    i % 13
+                )
+            })
+            .collect();
+        let t0 = std::time::Instant::now();
+        let mut sum = 0usize;
+        for u in &urls {
+            sum += dedupe_key(u).len();
+        }
+        let elapsed = t0.elapsed();
+        // Behavior sanity on the mixed-case/host-www/fragment/path mix.
+        assert!(sum > 0);
+        eprintln!(
+            "dedupe_bench: 200k mixed-case URLs in {:.3?} ({:.0} ns/call, sum={sum})",
+            elapsed,
+            elapsed.as_nanos() as f64 / 200_000.0
         );
     }
 }

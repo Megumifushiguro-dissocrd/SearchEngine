@@ -27,6 +27,12 @@ impl Server {
             let port = 21000 + ((pid as u32 * 617 + n * 131 + attempt * 7) % 40000) as u16;
             let mut child = Command::new(env!("CARGO_BIN_EXE_neel-search"))
                 .env("PORT", port.to_string())
+                // Isolate the persistent shard-id store per test server so
+                // e2e runs never touch (or race on) the user's real store.
+                .env(
+                    "NEEL_SHARD_IDS_PATH",
+                    format!("/tmp/neel-shardids-{}-{}.json", std::process::id(), n),
+                )
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -229,6 +235,41 @@ fn shard_history_endpoint_is_1299_and_honestly_empty() {
     assert_eq!(v["shard"], serde_json::json!("neeltest-alpha"));
     assert_eq!(v["searches_total"], serde_json::json!(0));
     assert_eq!(v["history_last_100"].as_array().unwrap().len(), 0);
+    // Persistent id: assigned on first sight, spec format, isolated store.
+    let pid = v["shard_id"].as_str().unwrap_or("");
+    assert!(pid.starts_with("neel-"), "persistent id format: {pid}");
+    assert_eq!(pid.split('-').count(), 4, "{pid}");
+}
+
+#[test]
+fn shards_gateway_lists_real_shard_info() {
+    let s = Server::start();
+    // Fresh server: no shard searches yet -> honestly empty list.
+    let (code, body, _) = s.get("/shards");
+    assert_eq!(code, 200);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rule_code"], serde_json::json!(1299));
+    assert!(v["shards"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn shutdown_endpoint_responds_then_process_exits() {
+    let mut s = Server::start();
+    let (code, body, _) = s.get("/shutdown");
+    assert_eq!(code, 200);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["status"], serde_json::json!("shutting_down"));
+    assert_eq!(v["rule_code"], serde_json::json!(1299));
+    // The process must exit on its own shortly after responding.
+    let mut exited = false;
+    for _ in 0..60 {
+        if s.child.try_wait().ok().flatten().is_some() {
+            exited = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(exited, "server must exit after /shutdown (graceful)");
 }
 
 #[test]

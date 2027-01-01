@@ -634,6 +634,9 @@ struct ShardState {
 struct Shard {
     id: usize,
     name: String,
+    /// Persistent user-facing id (neel-xxxxxx-xxxxx-xxxxxx-xx), stored in
+    /// shard_ids.json and preserved across restarts.
+    persistent_id: String,
     description: String,
     capacity: usize,
     memory_mb: f64,
@@ -643,10 +646,18 @@ struct Shard {
 }
 
 impl Shard {
-    fn new(id: usize, name: String, description: String, capacity: usize, memory_mb: f64) -> Self {
+    fn new(
+        id: usize,
+        name: String,
+        persistent_id: String,
+        description: String,
+        capacity: usize,
+        memory_mb: f64,
+    ) -> Self {
         Self {
             id,
             name,
+            persistent_id,
             description,
             capacity,
             memory_mb,
@@ -673,6 +684,7 @@ impl Shard {
         json!({
             "id": self.id,
             "name": self.name,
+            "persistent_id": self.persistent_id,
             "description": self.description,
             "state": st.state,
             "inflight": st.inflight,
@@ -1080,7 +1092,7 @@ fn wave_plan(qs: &[String], names: &[String], cap: usize) -> Vec<Value> {
 
 fn ensure_shards(inner: &Arc<Inner>, count: usize) -> Vec<Arc<Shard>> {
     let mut shards = inner.shards.lock().unwrap();
-    let mut created: Vec<(usize, String, String)> = Vec::new();
+    let mut created: Vec<(usize, String, String, String)> = Vec::new();
     while shards.len() < count {
         let idx = shards.len() + 1;
         let defs = &inner.config.named_shards;
@@ -1098,19 +1110,37 @@ fn ensure_shards(inner: &Arc<Inner>, count: usize) -> Vec<Arc<Shard>> {
         if shards.iter().any(|s| s.name == name) {
             name = format!("{name}-{idx}");
         }
+        // Persistent id: existing names keep their id across restarts
+        // (shared shard_ids.json store); new shards get fresh unique ones.
+        let persistent_id = {
+            let path = crate::shardid::store_path();
+            let mut store = crate::shardid::load(&path);
+            let pid = crate::shardid::get_or_assign_fresh(
+                &mut store,
+                &name,
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0),
+            );
+            let _ = crate::shardid::save(&path, &store); // best-effort
+            pid
+        };
         let shard = Arc::new(Shard::new(
             idx,
             name.clone(),
+            persistent_id.clone(),
             desc.clone(),
             inner.config.capacity,
             inner.config.memory_mb,
         ));
         shards.push(shard);
-        created.push((idx, name, desc));
+        created.push((idx, name, persistent_id, desc));
     }
     let snapshot = shards.clone();
     drop(shards);
-    for (idx, name, desc) in created {
+    for (idx, name, persistent_id, desc) in &created {
+        crate::netlogs::shard_id(&format!("{name} — {persistent_id}"));
         inner.log.log(
             "shard_create",
             vec![

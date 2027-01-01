@@ -32,6 +32,10 @@ why in the `providers` map, and never fabricates results.
 - 📊 **Load & resource benchmark** — `neel_afk.py --benchmark` measures low-load vs high-load searching (CPU, memory, disk/storage, engine RSS/threads, latency) and saves `benchmark.json`
 - 📜 **Query history + ops tools** — bounded local history (`neel-search history`), `neel-search doctor` honest health report, `neel-search schema` JSON Schemas for every response type, `neel-search clear-cache`, and a richer `/stats` (per-provider latency, breaker states, disk hits)
 - 🔢 **Rule codes (NEELRC)** — every response carries `rule_code`: **1299 = working**; exact failure codes (4000/4001/4004/4040/5000/5001/5002/5020); 6001 = working-but-device-strained. Table: `neel-search rules` / `GET /rules` / [rulecode.md](rulecode.md)
+- 📡 **NetLogs** — automatic event logging (gateway connect/port-taken, shard IDs, requests, fetching, real Success/Failed/Empty counts, warnings, alerts) with UTC timestamps, verbosity control (`NEEL_LOG_LEVEL`), colour/plain modes, dedup, and zero credential exposure
+- ⏻ **Graceful shutdown** — `POST /shutdown` (idempotent) + `NeelSearchEngine().close()` — repeated shutdown is safe
+- ⌨️ **`neel-continue`** — talk to the RUNNING engine from another terminal (`You:` → real results → repeat → clean exit); starts no duplicate engine/shards
+- 🆔 **Persistent shard IDs** — `neel-xxxxxx-xxxxx-xxxxxx-xx` ids stored in `shard_ids.json`, preserved across restarts; `GET /shards` exposes name/id/status/counts/last-activity
 - 🎨 **Terminal colors** — 🔵 blue = fine · 🟡 yellow = device problem · 🔴 red = error; auto-on in real terminals (`NEEL_COLOR`/`NO_COLOR` control)
 - 💀 **Dead-website honesty** — targeting a gone website returns 404 + rule 4004 + *"The server might be transferred or the server might be stopped"* (raw cause kept in `detail`)
 - 🐱 **`[Neel] Shard ID:` lines** — MultiShard batches show per-shard activity (blue); `MultiShard.shard_report(out)` does the same from Python on any output shape
@@ -110,6 +114,9 @@ cargo build --release
 | `NEEL_COLOR` | Terminal colors: `auto`/`always`/`never` (overrides everything) | `auto` |
 | `NO_COLOR` | no-color.org standard — any non-empty value disables colors | unset |
 | `NEEL_LOW_MEM_PCT` | Low-available-memory threshold for the yellow rule 6001 | `10` |
+| `NEEL_LOG_LEVEL` / `NEEL_LOG` | NetLogs verbosity (`off`/`error`/`warn`/`info`/`debug`/`trace`) / `0` disables | `info` / on |
+| `NEEL_SHARD_IDS_PATH` | Persistent shard-id store path | `~/.neelsearch/shard_ids.json` |
+| `NEEL_SEARCH_URL` | Default engine URL for `neel-continue` / `.close()` | `http://127.0.0.1:8080` |
 
 If no AI key is set, the engine still works — it just returns scraped results
 without the AI answer box.
@@ -128,7 +135,9 @@ without the AI answer box.
 | `GET /schema[?name=...]` | JSON Schemas (draft-07) for every response type |
 | `GET /rules` | the NEELRC rule-code table (1299 = working) |
 | `GET /{shard_id}/search/v1?q=...` | search via that shard (response stamped with `shard` + rule_code) |
-| `GET /{shard_id}` | that shard's last 100 searches (its own history) |
+| `GET /{shard_id}` | that shard's last 100 searches + persistent id + counts (its own history) |
+| `GET /shards` | JSON gateway: every shard's name, persistent id, status, search/error counts, last activity |
+| `POST /shutdown` | graceful shutdown (idempotent; local server only) |
 
 All API responses are CORS-open (`Access-Control-Allow-Origin: *`) for easy
 browser/app use. Errors are JSON `{"error": "..."}` with appropriate status

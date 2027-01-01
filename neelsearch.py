@@ -33,7 +33,19 @@ import json
 import os
 import shutil
 import subprocess
+import urllib.parse
+import urllib.request
 from pathlib import Path
+
+
+def _package_version() -> str:
+    """Installed distribution version; honest fallback for dev checkouts."""
+    try:
+        import importlib.metadata as md
+
+        return md.version("NeelSearchEngine")
+    except Exception:
+        return "0.3.3"
 
 
 class NeelSearchEngine:
@@ -205,6 +217,41 @@ class NeelSearchEngine:
             raise RuntimeError(proc.stderr.strip() or "history clear failed")
         return {"cleared": True, "message": proc.stdout.strip()}
 
+    def close(self, url: str | None = None) -> dict:
+        """Idempotent graceful shutdown of the engine gateway (0.3.3).
+
+        Calls the running engine's ``/shutdown`` endpoint (default
+        http://127.0.0.1:8080 — override with ``url=`` or the
+        ``NEEL_SEARCH_URL`` env). Repeated shutdown is SAFE: the first
+        call stops the gateway, later calls report honestly that nothing
+        is running. This subprocess wrapper holds no persistent resources,
+        so ``close()`` is always safe to call at the end of your code.
+        """
+        base = (
+            url
+            or os.environ.get("NEEL_SEARCH_URL", "").strip()
+            or "http://127.0.0.1:8080"
+        ).rstrip("/")
+        try:
+            req = urllib.request.Request(base + "/shutdown", method="POST")
+            with urllib.request.urlopen(req, timeout=3) as r:
+                data = json.loads(r.read().decode("utf-8", "replace"))
+            return {
+                "closed": True,
+                "gateway": data.get("status", "shutting_down"),
+                "url": base,
+            }
+        except Exception as exc:
+            return {
+                "closed": True,
+                "gateway": "not_running",
+                "url": base,
+                "note": (
+                    f"nothing to shut down ({exc.__class__.__name__}) — "
+                    "repeated shutdown is safe"
+                ),
+            }
+
     def _run_json(self, args: list, fail_msg: str):
         proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout)
         if proc.returncode != 0:
@@ -235,6 +282,97 @@ def cli(argv: list[str] | None = None) -> int:
     if os.name != "nt":
         os.execv(binary, [binary, *args])
     return subprocess.call([binary, *args])
+
+
+# ---- neel-continue (0.3.3): talk to a RUNNING engine from another terminal --
+
+
+def _resolve_url(argv: list) -> tuple:
+    """Pure: (--url VALUE) flag wins, then NEEL_SEARCH_URL, then default.
+    Returns (url, remaining_argv)."""
+    url = os.environ.get("NEEL_SEARCH_URL", "").strip() or "http://127.0.0.1:8080"
+    out = list(argv)
+    if "--url" in out:
+        i = out.index("--url")
+        if i + 1 < len(out):
+            url = out[i + 1]
+            del out[i : i + 2]
+    return (url.rstrip("/") or "http://127.0.0.1:8080"), out
+
+
+def _format_result(data: dict) -> str:
+    """Pure: the 'Result:' block for one search response (real data only)."""
+    rc = data.get("rule_code")
+    verdict = "working" if rc == 1299 else "NOT working"
+    lines = [
+        f"Result: rule_code {rc} ({verdict}) | {data.get('count', 0)} results"
+    ]
+    prov = data.get("providers") or {}
+    if prov:
+        lines.append(
+            "providers: " + ", ".join(f"{k}={v.get('status')}" for k, v in prov.items())
+        )
+    for i, r in enumerate((data.get("results") or [])[:5], 1):
+        lines.append(f"  [{i}] {str(r.get('title') or '')[:70]}")
+        lines.append(f"      {r.get('url') or ''}")
+    answer = data.get("answer")
+    if answer and answer.get("text"):
+        lines.append("AI answer: " + str(answer["text"])[:300])
+    return "\n".join(lines)
+
+
+def continue_cli(argv: list | None = None) -> int:
+    """neel-continue — connect to the ALREADY-RUNNING engine (0.3.3).
+
+    A pure client of the running gateway: starts NO new engine and NO
+    duplicate shards. Multiple requests until `exit`/`quit`/Ctrl-D, then a
+    clean exit. Target: --url flag > NEEL_SEARCH_URL > http://127.0.0.1:8080.
+    """
+    import sys
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    url, _ = _resolve_url(args)
+    version = _package_version()
+    print(f"NEEL SEARCH ENGINE v{version}")
+    print(f"target: {url}  (existing gateway — no new engine, no duplicate shards)")
+    try:
+        req = urllib.request.Request(
+            url + "/health", headers={"Accept": "application/json"}
+        )
+        with urllib.request.urlopen(req, timeout=4) as r:
+            health = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception as exc:
+        print(
+            f"error: engine not reachable at {url} ({exc}).\n"
+            "Start it first in another terminal:  neel-search\n"
+            "Then run:  neel-continue [--url http://host:port]",
+            file=sys.stderr,
+        )
+        return 1
+    print(
+        f"gateway: v{health.get('version', '?')} | rule_code "
+        f"{health.get('rule_code', '?')} | connected"
+    )
+    while True:
+        try:
+            q = input("You: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not q:
+            continue
+        if q.lower() in ("exit", "quit", "q"):
+            break
+        try:
+            target = url + "/api/search?q=" + urllib.parse.quote(q) + "&limit=5"
+            with urllib.request.urlopen(target, timeout=90) as r:
+                data = json.loads(r.read().decode("utf-8", "replace"))
+        except Exception as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            continue
+        print(_format_result(data))
+    print("bye — clean exit (the gateway keeps running; stop it with NeelSearchEngine().close())")
+    return 0
 
 
 if __name__ == "__main__":

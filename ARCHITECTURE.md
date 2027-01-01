@@ -100,10 +100,10 @@ data = engine.search("rust release")
 |---|---|---|
 | `search.rs` | provider layer + HTTP | 3 providers; shared `OnceLock<Agent>`; retries/backoff; `fetch_page()`; `dedupe_key()`; DDG challenge detection; every provider call wrapped in `provider_call()` = circuit breaker + observability; `web_search_detailed` wrapped in single-flight |
 | `lib.rs` | engine API | `NeelSearchEngine` struct; two-level cache (memory + disk); `ask`/`ask_deep` (deep fetches top-N pages in parallel into AI context); provider counts recomputed after truncation; best-effort history recording |
-| `main.rs` | CLI + server | modes: bare query / `search` / `page` / `turbo` / `research` / `doctor` / `schema` / `history` / `stats` / `clear-cache`; HTTP routes `/api/search /page /research /suggest /health /stats /schema /download.md`; binds 127.0.0.1 only; friendly bind-conflict error (exit 1, no panic) |
+| `main.rs` | CLI + server | modes: bare query / `search` / `page` / `turbo` / `research` / `doctor` / `schema` / `history` / `stats` / `clear-cache` / `watch` / `rules`; HTTP routes `/api/search /page /research /suggest /health /stats /schema /rules /shards /shutdown /download.md` + per-shard URLs `/{id}/search/v1` and `/{id}` (history + persistent ids); binds 127.0.0.1 only; friendly bind-conflict error (exit 1, no panic) |
 | `turbo.rs` | parallel batch | `run_pool` (channel-per-worker, round-robin split, order restored by index); `aggregate`: global dedupe, **ranked_top by cross-query hits**, latency percentiles, throughput qps; ≤500 queries; threads 1–16 |
 | `research.rs` | cited digests | `plan(pages,len)` → include/fetch counts; fetches top pages **via the turbo pool**; per-source honesty (`page.ok/error/null`); JSON (`neel-research/v1`) or Markdown |
-| `multishard.rs` + `src/bin/neel-multishard.rs` | Discord-style sharding | config: `Sharding` (count or unlimited), `MultiShard_capacity` (10/shard/wave), named shards (`Multi1_name`...); waves = `shards × capacity`; round-robin assignment; `plan()` previews the exact divide; shard states sleeping/active + idle watchdog (`MultiShard_sleep_after`, falls back to `Afk_time`); RAM guard (95% → exit 137); `--stdio` JSON-lines mode for Python |
+| `multishard.rs` + `src/bin/neel-multishard.rs` | Discord-style sharding | config: `Sharding` (count or unlimited), `MultiShard_capacity` (10/shard/wave), named shards (`Multi1_name`...); waves = `shards × capacity`; round-robin assignment; `plan()` previews the exact divide; shard states sleeping/active + idle watchdog (`MultiShard_sleep_after`, falls back to `Afk_time`); RAM guard (95% → exit 137); `--stdio` JSON-lines mode for Python; persistent shard ids (0.3.3) + NetLogs shard lines |
 | `ai.rs` | optional LLM answers | Gemini/OpenAI-compatible; results-only prompt with citations |
 | `util.rs` | string helpers | percent-encode/decode (`+` handling), HTML escaping, whitespace collapse |
 | `render.rs` / `stats.rs` | HTML UI / counters | server pages; requests/searches/cache-hits/**disk-hits/flight-coalesced** counters behind `/stats` |
@@ -112,7 +112,13 @@ data = engine.search("rust release")
 | `singleflight.rs` | query coalescing | identical concurrent queries share ONE provider run (Condvar waiters); panicking compute becomes an honest error — waiters never hang; completed flights removed so later queries start fresh |
 | `diskcache.rs` | persistent cache | JSONL store, TTL = `CACHE_TTL`, budget `NEEL_DISK_CACHE_MB` (16) with atomic half-compaction; corrupt lines skipped; best-effort — a search NEVER fails because of the disk |
 | `history.rs` | query history | bounded JSONL (`NEEL_HISTORY_MAX` 500, keeps newest half); grep filter; records search/turbo/research runs; best-effort |
-| `schema.rs` | JSON Schemas | draft-07 schemas for all 8 response types (`neel-search schema`, `/schema`) so AI integrations validate instead of guess |
+| `schema.rs` | JSON Schemas | draft-07 schemas for all 10 response types (`neel-search schema`, `/schema`) so AI integrations validate instead of guess |
+| `watch.rs` | poll + diff over time | `neel-watch/v1`; normalized-URL diffs; first successful poll = baseline; failed polls recorded honestly |
+| `term.rs` | terminal colors | blue fine / yellow device / red error; `NEEL_COLOR`/`NO_COLOR`/`TERM` auto-detection (pure, testable) |
+| `rulecode.rs` | NEELRC rule codes | 1299 = working; 4xxx input/routing; 5xxx upstream/engine; 6xxx device; `neel-search rules` + `/rules` |
+| `device.rs` | device health peek | `/proc/meminfo` MemAvailable → yellow 6001 class; honest "unknown" when unreadable |
+| `netlogs.rs` | NetLogs event logging (0.3.3) | automatic real-event logs (gateway/shard/request/fetching/fetched/warning/alert) with UTC timestamps, `NEEL_LOG_LEVEL` verbosity, colour/plain modes, 2s dedup window, zero credentials |
+| `shardid.rs` | persistent shard ids (0.3.3) | `neel-xxxxxx-xxxxx-xxxxxx-xx` ids in `shard_ids.json` (`NEEL_SHARD_IDS_PATH`), preserved across restarts; shared by server shard routes + MultiShard; urandom entropy, atomic save |
 
 ### Python layer (thin by design)
 
@@ -128,7 +134,7 @@ data = engine.search("rust release")
 
 | File | Role |
 |---|---|
-| `pyproject.toml` | distribution `NeelSearchEngine`; 5 Python modules; 3 console scripts (`neel-search`, `neel-multishard`, `neel-afk`); requires-python ≥3.10. Release profile: `lto = "thin"` + `codegen-units = 4` (faster compiles, near-identical runtime) + `strip = true` |
+| `pyproject.toml` | distribution `NeelSearchEngine`; 5 Python modules; 4 console scripts (`neel-search`, `neel-multishard`, `neel-afk`, `neel-continue`); requires-python ≥3.10. Release profile: `lto = "thin"` + `codegen-units = 4` (faster compiles, near-identical runtime) + `strip = true` |
 | `setup.py` | custom build: runs `cargo build --release --locked`, bundles both binaries into `neel_search_bin/` (mode 755) → **prebuilt wheels need no Rust**; platform tag `manylinux_2_34_<arch>`; `_cargo_missing_message()` prints Termux/rustup fixes |
 | `MANIFEST.in` | sdist contents (sources, docs, tests, configs, examples) |
 | `scripts/build_package.sh` | local builds via `.buildvenv` (modern toolchain → PEP 503 normalized filenames; PyPI rejects anything else) |

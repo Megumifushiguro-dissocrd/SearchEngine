@@ -44,6 +44,7 @@ Documentation = "https://github.com/Megumifushiguro-dissocrd/SearchEngine/blob/m
 neel-search = "neelsearch:cli"
 neel-multishard = "MultiShard:cli"
 neel-afk = "neel_afk:main"
+neel-continue = "neelsearch:continue_cli"
 
 [tool.setuptools]
 py-modules = ["neelsearch", "SearchEngine", "MultiShard", "neel_afk", "KittenBridge"]

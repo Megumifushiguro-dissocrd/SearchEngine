@@ -416,6 +416,22 @@ fn cli_mode(args: Vec<String>) {
     }
 }
 
+/// Real per-provider outcome counts of a search response:
+/// (success, failed, empty) — feeds the NetLogs [Fetched] block.
+fn provider_counts(resp: &neel_search::SearchResponse) -> (usize, usize, usize) {
+    let mut succ = 0;
+    let mut fail = 0;
+    let mut empt = 0;
+    for p in resp.providers.values() {
+        match p.status.as_str() {
+            "ok" => succ += 1,
+            "error" => fail += 1,
+            _ => empt += 1, // "empty" or anything else non-ok
+        }
+    }
+    (succ, fail, empt)
+}
+
 /// Rule code for a missing/empty `q` parameter (missing = 4000,
 /// present-but-empty = 4001).
 fn q_err_code(params: &HashMap<String, String>) -> (u32, &'static str) {
@@ -785,12 +801,17 @@ fn server_mode() {
         .unwrap_or(8080);
     let addr = format!("127.0.0.1:{port}");
     let server = match Server::http(&addr) {
-        Ok(s) => s,
+        Ok(s) => {
+            neel_search::netlogs::gateway_connected(&addr);
+            s
+        }
         Err(e) => {
+            neel_search::netlogs::gateway_port_taken(port);
             eprintln!(
                 "could not bind {addr}: {e}\n\
                  Is another NeelSearchEngine already running on port {port}?\n\
                  Find it with:  pgrep -af neel-search    (stop it with: kill <pid>)\n\
+                 Or stop the old one gracefully:  curl -X POST http://127.0.0.1:{port}/shutdown\n\
                  Or start this one on a free port:  PORT=<port> neel-search"
             );
             std::process::exit(1);
@@ -913,6 +934,35 @@ fn handle(request: tiny_http::Request) {
             })
             .to_string(),
         ),
+        "/shards" => {
+            // JSON gateway: real shard info (name, persistent id, status,
+            // search count, error count, last activity).
+            respond(request, 200, JSON, shards_gateway_json().to_string());
+        }
+        "/shutdown" => {
+            // Graceful shutdown (local server only — it binds 127.0.0.1).
+            // Idempotent: once the process is exiting, repeat callers get a
+            // connection refused, which close() reports honestly.
+            neel_search::netlogs::emit(
+                neel_search::netlogs::Level::Warn,
+                "[Neel]",
+                "shutdown requested — closing gateway and owned resources",
+            );
+            respond(
+                request,
+                200,
+                JSON,
+                serde_json::json!({
+                    "rule_code": neel_search::rulecode::WORKING,
+                    "status": "shutting_down",
+                })
+                .to_string(),
+            );
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                std::process::exit(0);
+            });
+        }
         "/rules" => {
             let v = serde_json::json!({
                 "rule_code": neel_search::rulecode::WORKING,
@@ -993,27 +1043,39 @@ fn handle(request: tiny_http::Request) {
                 n => NeelSearchEngine::new().with_limit(n),
             };
             let deep = param_usize(&params, "deep").min(10);
+            // NetLogs: real request + fetch events (never fabricated).
+            neel_search::netlogs::request("api-client", &q);
+            neel_search::netlogs::fetching(&q);
             let outcome = if deep > 0 {
                 engine.ask_deep(&q, deep)
             } else {
                 engine.ask(&q)
             };
             match outcome {
-                Ok(resp) => match serde_json::to_string(&resp) {
-                    Ok(body) => respond(request, 200, JSON, body),
-                    Err(e) => respond(
+                Ok(resp) => {
+                    let (succ, fail, empt) = provider_counts(&resp);
+                    neel_search::netlogs::fetched(succ, fail, empt);
+                    match serde_json::to_string(&resp) {
+                        Ok(body) => respond(request, 200, JSON, body),
+                        Err(e) => respond(
+                            request,
+                            500,
+                            JSON,
+                            json_err_rc(neel_search::rulecode::INTERNAL, &e.to_string()),
+                        ),
+                    }
+                }
+                Err(e) => {
+                    neel_search::netlogs::alert(&format!(
+                        "api search failed (rule_code 5020): {e}"
+                    ));
+                    respond(
                         request,
-                        500,
+                        502,
                         JSON,
-                        json_err_rc(neel_search::rulecode::INTERNAL, &e.to_string()),
-                    ),
-                },
-                Err(e) => respond(
-                    request,
-                    502,
-                    JSON,
-                    json_err_rc(neel_search::rulecode::PROVIDERS_FAILED, &e),
-                ),
+                        json_err_rc(neel_search::rulecode::PROVIDERS_FAILED, &e),
+                    )
+                }
             }
         }
         "/page" => {
@@ -1137,13 +1199,16 @@ fn handle(request: tiny_http::Request) {
             let valid_shard = |id: &str| is_shard_id(id) && !RESERVED_SHARD_NAMES.contains(&id);
             match segs.as_slice() {
                 [id] if valid_shard(id) => {
-                    let (total, entries) = shard_history(id);
+                    let (total, errors, last_activity, pid, entries) = shard_history(id);
                     let v = serde_json::json!({
                         "rule_code": neel_search::rulecode::WORKING,
                         "shard": id,
+                        "shard_id": pid,
                         "searches_total": total,
+                        "error_count": errors,
+                        "last_activity": last_activity,
                         "history_last_100": entries,
-                        "note": "per-shard history for this server process — the last 100 searches run through /{id}/search/v1",
+                        "note": "per-shard history for this server process — the last 100 searches run through /{id}/search/v1; persistent id survives restarts",
                     });
                     respond(request, 200, JSON, v.to_string())
                 }
@@ -1153,9 +1218,14 @@ fn handle(request: tiny_http::Request) {
                         respond(request, 400, JSON, json_err_rc(code, msg));
                         return;
                     }
+                    // NetLogs: who asked + what for (real event).
+                    neel_search::netlogs::request(id, &q);
+                    neel_search::netlogs::fetching(&q);
                     let engine = NeelSearchEngine::new();
                     match engine.ask(&q) {
                         Ok(resp) => {
+                            let (succ, fail, empt) = provider_counts(&resp);
+                            neel_search::netlogs::fetched(succ, fail, empt);
                             let hit = ShardHit {
                                 ts: now_secs(),
                                 query: q.clone(),
@@ -1203,6 +1273,9 @@ fn handle(request: tiny_http::Request) {
                                     ok: false,
                                 },
                             );
+                            neel_search::netlogs::alert(&format!(
+                                "shard {id} search failed (rule_code 5020): {e}"
+                            ));
                             eprintln!(
                                 "{}",
                                 neel_search::term::err(&format!(
@@ -1241,6 +1314,11 @@ struct ShardHit {
 struct ShardState {
     ring: VecDeque<ShardHit>,
     total: u64,
+    errors: u64,
+    last_activity: u64,
+    /// Persistent id (neel-xxxxx-xxxxx-xxxxxx-xx), assigned on first use
+    /// and stored in the shared shard_ids.json (preserved across restarts).
+    persistent_id: String,
 }
 
 static SHARDS: OnceLock<Mutex<HashMap<String, ShardState>>> = OnceLock::new();
@@ -1265,7 +1343,7 @@ fn is_shard_id(s: &str) -> bool {
 }
 
 /// Engine routes that always win over shard paths.
-const RESERVED_SHARD_NAMES: [&str; 10] = [
+const RESERVED_SHARD_NAMES: [&str; 11] = [
     "search",
     "api",
     "page",
@@ -1276,24 +1354,72 @@ const RESERVED_SHARD_NAMES: [&str; 10] = [
     "schema",
     "rules",
     "download.md",
+    "shards",
 ];
 
-/// Record one search in a shard's ring (capped at 100) + cumulative total.
+/// Persistent-id store for server-side shard routes (shared file with
+/// MultiShard; best-effort — a broken store degrades to fresh ids).
+static SHARD_ID_STORE: OnceLock<Mutex<HashMap<String, neel_search::shardid::ShardIdRecord>>> =
+    OnceLock::new();
+
+fn shard_id_store() -> &'static Mutex<HashMap<String, neel_search::shardid::ShardIdRecord>> {
+    SHARD_ID_STORE.get_or_init(|| {
+        let path = neel_search::shardid::store_path();
+        Mutex::new(neel_search::shardid::load(&path))
+    })
+}
+
+/// Get (assigning on first use, with FRESH entropy so ids never collide)
+/// the persistent id for a shard name, and persist the store (best-effort).
+fn persistent_shard_id(name: &str) -> String {
+    let mut guard = shard_id_store().lock().unwrap_or_else(|e| e.into_inner());
+    let id = neel_search::shardid::get_or_assign_fresh(&mut guard, name, now_secs());
+    let path = neel_search::shardid::store_path();
+    let _ = neel_search::shardid::save(&path, &guard); // best-effort
+    id
+}
+
+/// Record one search in a shard's ring (capped at 100) + cumulative totals.
 fn shard_record(id: &str, hit: &ShardHit) {
     let mut map = shards().lock().unwrap_or_else(|e| e.into_inner());
+    let needs_id = !map
+        .get(id)
+        .map(|st| !st.persistent_id.is_empty())
+        .unwrap_or(false);
+    if needs_id {
+        // Drop the shards lock before touching the id store (no nested locks).
+        drop(map);
+        let pid = persistent_shard_id(id);
+        neel_search::netlogs::shard_id(&format!("{id} — {pid}"));
+        map = shards().lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(id.to_string()).or_default().persistent_id = pid;
+    }
     let st = map.entry(id.to_string()).or_default();
     st.total += 1;
+    st.last_activity = hit.ts;
+    if !hit.ok {
+        st.errors += 1;
+    }
     st.ring.push_back(hit.clone());
     while st.ring.len() > 100 {
         st.ring.pop_front();
     }
+    // Mirror usage into the persistent store (best-effort).
+    drop(map);
+    let mut guard = shard_id_store().lock().unwrap_or_else(|e| e.into_inner());
+    neel_search::shardid::record_use(&mut guard, id, !hit.ok, now_secs());
+    let _ = neel_search::shardid::save(&neel_search::shardid::store_path(), &guard);
 }
 
-/// (cumulative total, last-100 entries newest-first) for a shard.
-fn shard_history(id: &str) -> (u64, Vec<serde_json::Value>) {
+/// (cumulative total, errors, last activity, persistent id, last-100
+/// entries newest-first) for a shard.
+fn shard_history(id: &str) -> (u64, u64, u64, String, Vec<serde_json::Value>) {
     let map = shards().lock().unwrap_or_else(|e| e.into_inner());
     match map.get(id) {
-        None => (0, Vec::new()),
+        None => {
+            drop(map);
+            (0, 0, 0, persistent_shard_id(id), Vec::new())
+        }
         Some(st) => {
             let entries = st
                 .ring
@@ -1309,9 +1435,46 @@ fn shard_history(id: &str) -> (u64, Vec<serde_json::Value>) {
                     })
                 })
                 .collect();
-            (st.total, entries)
+            (
+                st.total,
+                st.errors,
+                st.last_activity,
+                st.persistent_id.clone(),
+                entries,
+            )
         }
     }
+}
+
+/// The /shards gateway payload: real shard info (name, persistent id,
+/// status, search count, error count, last activity).
+fn shards_gateway_json() -> serde_json::Value {
+    let now = now_secs();
+    let map = shards().lock().unwrap_or_else(|e| e.into_inner());
+    let mut list: Vec<serde_json::Value> = Vec::new();
+    for (name, st) in map.iter() {
+        let idle = now.saturating_sub(st.last_activity) >= 60;
+        list.push(serde_json::json!({
+            "name": name,
+            "shard_id": st.persistent_id,
+            "status": if idle { "idle" } else { "active" },
+            "search_count": st.total,
+            "error_count": st.errors,
+            "last_activity": st.last_activity,
+        }));
+    }
+    // Stable, readable order.
+    list.sort_by(|a, b| {
+        a["name"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(b["name"].as_str().unwrap_or(""))
+    });
+    serde_json::json!({
+        "rule_code": neel_search::rulecode::WORKING,
+        "shards": list,
+        "note": "server-side shard routes (/{id}/search/v1 + /{id}); persistent ids live in shard_ids.json and survive restarts",
+    })
 }
 
 fn param_usize(params: &HashMap<String, String>, key: &str) -> usize {

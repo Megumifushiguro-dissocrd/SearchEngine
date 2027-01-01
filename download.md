@@ -119,9 +119,36 @@ for r in data["results"]:
 | `.stats()` | `{requests, searches, cache_hits, disk_hits, flight_coalesced, providers{calls,ok,empty,error,avg_ms,max_ms,last_error}, breakers{state,consecutive_failures}, version}` | per-process counters + per-provider latency + circuit-breaker states |
 | `.doctor(live=False)` | raw text health report | config, cache-file sanity, history store, breaker thresholds/state; `live=True` adds one real probe search |
 | `.clear_cache()` / `.clear_history()` | `{cleared: true, message}` | wipe the disk cache / history store |
+| `.close(url=None)` | `{closed: true, gateway: shutting_down\|not_running, url}` | **idempotent graceful shutdown** of the engine gateway (`/shutdown`); repeated calls safe; default `http://127.0.0.1:8080` (or `NEEL_SEARCH_URL`) |
 
 Failures: all raise `RuntimeError` with the honest CLI stderr.
 Successes carry `rule_code: 1299` (NEELRC — see rulecode.md).
+
+**`neel-continue`** (console script, 0.3.3): connect to the ALREADY-running
+engine from another terminal — `You:` prompt → real results → repeat →
+`exit`/`quit`/Ctrl-D for a clean exit. Starts NO new engine and NO duplicate
+shards (pure client). `--url` flag > `NEEL_SEARCH_URL` > `http://127.0.0.1:8080`.
+
+### NetLogs — automatic event logging (0.3.3)
+
+The engine logs its real events automatically (stderr; stdout stays JSON):
+`🟦 [Net Gateway] Connected to {web}` · `🔴 [Already Taken] Gateway is using port {port}` ·
+`[Neel] Shard ID: {name} — {persistent_id}` · `🟢 [REQUEST] Requested by {name} / Description: {query}` ·
+`🟡 [Fetching] {query}` · `[Fetched] Success/Failed/Empty` (real counts) ·
+`[WARNING]` (e.g. breaker open) · `[ALERT]` (e.g. all providers failed).
+Every line: `[YYYY-MM-DD HH:MM:SS.mmm UTC]` timestamp. Controls:
+`NEEL_LOG_LEVEL=off|error|warn|info|debug|trace` (default `info`),
+`NEEL_LOG=0` disables, colours via `NEEL_COLOR`/`NO_COLOR`. Identical events
+inside 2s are collapsed (no duplicates); credentials are NEVER logged.
+
+### Persistent shard IDs (0.3.3)
+
+Every shard gets a unique stable id — `neel-xxxxxx-xxxxx-xxxxxx-xx` (e.g.
+`neel-ant3028-20374-103843-00`) — stored in `shard_ids.json`
+(`NEEL_SHARD_IDS_PATH`, default `~/.neelsearch/shard_ids.json`) and
+**preserved across restarts**: an existing shard name keeps its id forever.
+Shared by the engine's shard routes and MultiShard, so the same name shows
+the same id everywhere (`GET /shards`, `/{shard_id}`, MultiShard status).
 
 `MultiShard.shard_report(out)` returns colored `[Neel] Shard ID:` lines
 from ANY search_many output shape; `KittenBridge.ask()` results carry
@@ -200,6 +227,7 @@ neel-search stats                          # this process's counters as JSON
 neel-search clear-cache                    # wipe the persistent disk cache
 neel-search watch "query" [--interval S --times N] [--json]   # poll + diff over time
 neel-search rules                        # the rule-code table (1299 = working)
+neel-continue [--url http://host:port]    # talk to the RUNNING engine from another terminal
 neel-search                                # server: UI + JSON API on 127.0.0.1:8080 (PORT env)
 neel-multishard --config C [--status | -q Q -q Q --merge --limit N]
 neel-afk --config C [--status | --init-config P | --force | --once | --benchmark[-live]]
@@ -220,7 +248,9 @@ python3 KittenBridge.py [--serve --port 8090 | --ask "..." --llm none|device|api
 | `GET /download.md` | **this guide** |
 | `GET /search?q=...` | HTML UI |
 | `GET /{shard_id}/search/v1?q=...` | **search VIA that shard** — response stamped `"shard": "<id>"` + rule_code; the shard keeps its own last-100 history |
-| `GET /{shard_id}` | **that shard's history** — the last 100 searches run through its `/search/v1` (`{ts, query, count, rule_code, ok}` newest-first + cumulative `searches_total`); empty honestly |
+| `GET /{shard_id}` | **that shard's history** — last 100 searches + `shard_id` (persistent), `searches_total`, `error_count`, `last_activity`; empty honestly |
+| `GET /shards` | **JSON gateway** — every shard's name, persistent id, status (active/idle), search count, error count, last activity |
+| `POST /shutdown` | graceful shutdown (idempotent; local server only) — repeated calls are safe |
 
 **Per-shard URLs** (0.3.1): shard ids are your names (`alpha`, `beta`,
 `shard-7` — 1-32 chars `[A-Za-z0-9_-]`; reserved engine routes always win).
@@ -268,6 +298,9 @@ control). Full table + examples: **rulecode.md**, `neel-search rules`,
 | `NEEL_CB_THRESHOLD` / `NEEL_CB_COOLDOWN_SECS` | circuit breaker: consecutive failures before pausing a provider / pause length | `3` / `30` |
 | `NEEL_COLOR` / `NO_COLOR` | terminal colors (`auto`/`always`/`never`; no-color.org standard) | `auto` / unset |
 | `NEEL_LOW_MEM_PCT` | low-memory threshold for the yellow rule 6001 | `10` |
+| `NEEL_LOG_LEVEL` / `NEEL_LOG` | NetLogs verbosity (`off`..`trace`) / `0` disables | `info` / on |
+| `NEEL_SHARD_IDS_PATH` | persistent shard-id store | `~/.neelsearch/shard_ids.json` |
+| `NEEL_SEARCH_URL` | default engine URL for `neel-continue` / `.close()` | `http://127.0.0.1:8080` |
 
 ## 7. Templates (copy-adapt — never invent beyond these)
 
