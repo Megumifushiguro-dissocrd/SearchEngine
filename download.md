@@ -227,6 +227,8 @@ neel-search stats                          # this process's counters as JSON
 neel-search clear-cache                    # wipe the persistent disk cache
 neel-search watch "query" [--interval S --times N] [--json]   # poll + diff over time
 neel-search rules                        # the rule-code table (1299 = working)
+neel-search profile "query"               # per-query timing + provider-call breakdown
+neel-search export history|cache [--format json|csv|md] [--limit N] [--grep PAT]
 neel-continue [--url http://host:port]    # talk to the RUNNING engine from another terminal
 neel-search                                # server: UI + JSON API on 127.0.0.1:8080 (PORT env)
 neel-multishard --config C [--status | -q Q -q Q --merge --limit N]
@@ -301,6 +303,32 @@ control). Full table + examples: **rulecode.md**, `neel-search rules`,
 | `NEEL_LOG_LEVEL` / `NEEL_LOG` | NetLogs verbosity (`off`..`trace`) / `0` disables | `info` / on |
 | `NEEL_SHARD_IDS_PATH` | persistent shard-id store | `~/.neelsearch/shard_ids.json` |
 | `NEEL_SEARCH_URL` | default engine URL for `neel-continue` / `.close()` | `http://127.0.0.1:8080` |
+| `NEEL_GATEWAY_PROBE` | `0` skips the boot provider probes (offline/slow boots) | on |
+| `NEEL_RATE_LIMIT_PER_MIN` | opt-in provider rate limiter (token bucket; 0/unset = off) | off |
+
+### Gateway boot sequence (0.4.0)
+
+The server boots with a coloured, Discord-style sequence — every line a
+REAL measurement (parallel one-shot provider probes, ~3s cap each):
+
+```
+[Net Gateway] ─────────────────────────────
+[Net Gateway] NeelSearchEngine Gateway v0.4.0 starting...
+[Net Gateway] Connecting to search providers...
+[Net Gateway]   duckduckgo-lite .... connected (412ms) — HTTP 200     ← BLUE
+[Net Gateway]   bing-rss ................ connected (189ms) — HTTP 200
+[Net Gateway]   wikipedia ................ FAILED (3000ms) — ...       ← RED (honest)
+[Net Gateway] Shard routes ready: /{shard_id}/search/v1?q=... and /{shard_id}
+[Net Gateway] Cache: memory (TTL 300s, 512 entries) + disk (16 MB budget)
+[Net Gateway] Breakers: threshold 3 consecutive failures, cooldown 30s
+[Net Gateway] Listening on http://127.0.0.1:8080
+[Net Gateway] ------ Gateway is ready ------
+```
+
+Colours follow the terminal contract (BLUE fine / YELLOW caution / RED
+error — `NEEL_COLOR`/`NO_COLOR` control). Failed probes never fabricate a
+"connected": the provider is simply retried on the first real search.
+`NEEL_GATEWAY_PROBE=0` skips the probes (the sequence says so).
 
 ## 7. Templates (copy-adapt — never invent beyond these)
 

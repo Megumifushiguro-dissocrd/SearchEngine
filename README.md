@@ -32,7 +32,11 @@ why in the `providers` map, and never fabricates results.
 - 📊 **Load & resource benchmark** — `neel_afk.py --benchmark` measures low-load vs high-load searching (CPU, memory, disk/storage, engine RSS/threads, latency) and saves `benchmark.json`
 - 📜 **Query history + ops tools** — bounded local history (`neel-search history`), `neel-search doctor` honest health report, `neel-search schema` JSON Schemas for every response type, `neel-search clear-cache`, and a richer `/stats` (per-provider latency, breaker states, disk hits)
 - 🔢 **Rule codes (NEELRC)** — every response carries `rule_code`: **1299 = working**; exact failure codes (4000/4001/4004/4040/5000/5001/5002/5020); 6001 = working-but-device-strained. Table: `neel-search rules` / `GET /rules` / [rulecode.md](rulecode.md)
-- 📡 **NetLogs** — automatic event logging (gateway connect/port-taken, shard IDs, requests, fetching, real Success/Failed/Empty counts, warnings, alerts) with UTC timestamps, verbosity control (`NEEL_LOG_LEVEL`), colour/plain modes, dedup, and zero credential exposure
+- 📡 **NetLogs** — automatic event logging (gateway connect/port-taken, shard IDs, requests, fetching, real Success/Failed/Empty counts, warnings, alerts) with UTC timestamps, verbosity control (`NEEL_LOG_LEVEL`), **ANSI colours only (no emoji)**, dedup, and zero credential exposure
+- 🚀 **Gateway boot sequence** — Discord-style coloured boot logs with REAL parallel provider probes (`connected (412ms)` / honest `FAILED`), cache/breaker/shard status, `------ Gateway is ready ------`; `NEEL_GATEWAY_PROBE=0` skips probes
+- 🔬 **Query profiling** — `neel-search profile "q"`: wall time + per-provider status/counts + how many provider calls the query really triggered
+- 🚦 **Opt-in rate limiter** — `NEEL_RATE_LIMIT_PER_MIN` token bucket protects phones + provider relationships from burst abuse (honest error when exhausted)
+- 📤 **Exports** — `neel-search export history|cache --format json|csv|md` for your real recorded data
 - ⏻ **Graceful shutdown** — `POST /shutdown` (idempotent) + `NeelSearchEngine().close()` — repeated shutdown is safe
 - ⌨️ **`neel-continue`** — talk to the RUNNING engine from another terminal (`You:` → real results → repeat → clean exit); starts no duplicate engine/shards
 - 🆔 **Persistent shard IDs** — `neel-xxxxxx-xxxxx-xxxxxx-xx` ids stored in `shard_ids.json`, preserved across restarts; `GET /shards` exposes name/id/status/counts/last-activity
