@@ -85,30 +85,39 @@ pub fn acquire() -> Result<(), String> {
     let Some(per_min) = per_min() else {
         return Ok(()); // limiter off — zero overhead
     };
-    let mut guard = bucket().lock().unwrap_or_else(|e| e.into_inner());
-    if guard.is_none() {
-        *guard = Some(Bucket::new(per_min));
+    {
+        let mut guard = bucket().lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            *guard = Some(Bucket::new(per_min));
+        }
+        let b = guard.as_mut().unwrap();
+        let now = now_secs();
+        let (ok, _) = try_acquire(b, now);
+        if ok {
+            return Ok(());
+        }
+        // Compute the wait, then RELEASE the lock before sleeping — other
+        // callers must remain free to acquire tokens while we wait.
+        let wait = wait_until_token(b, now).min(MAX_WAIT_SECS);
+        if wait > 0.0 {
+            drop(guard);
+            std::thread::sleep(std::time::Duration::from_secs_f64(wait));
+            let mut guard2 = bucket().lock().unwrap_or_else(|e| e.into_inner());
+            let b2 = guard2.as_mut().unwrap();
+            let now2 = now_secs();
+            let (ok2, tokens) = try_acquire(b2, now2);
+            return if ok2 {
+                Ok(())
+            } else {
+                Err(format!(
+                    "rate limit: more than {per_min:.0} provider calls/min requested (tokens: {tokens:.2}) — slow down or raise NEEL_RATE_LIMIT_PER_MIN"
+                ))
+            };
+        }
     }
-    let b = guard.as_mut().unwrap();
-    let now = now_secs();
-    let (ok, _) = try_acquire(b, now);
-    if ok {
-        return Ok(());
-    }
-    // Wait for the next token, bounded.
-    let wait = wait_until_token(b, now).min(MAX_WAIT_SECS);
-    if wait > 0.0 {
-        std::thread::sleep(std::time::Duration::from_secs_f64(wait));
-    }
-    let now2 = now_secs();
-    let (ok2, tokens) = try_acquire(b, now2);
-    if ok2 {
-        Ok(())
-    } else {
-        Err(format!(
-            "rate limit: more than {per_min:.0} provider calls/min requested (tokens: {tokens:.2}) — slow down or raise NEEL_RATE_LIMIT_PER_MIN"
-        ))
-    }
+    Err(format!(
+        "rate limit: more than {per_min:.0} provider calls/min requested — slow down or raise NEEL_RATE_LIMIT_PER_MIN"
+    ))
 }
 
 fn now_secs() -> f64 {

@@ -88,23 +88,48 @@ pub fn probe_provider(name: &'static str) -> ProviderProbe {
     }
 }
 
-/// Probe all known providers IN PARALLEL (boot stays fast: ~max, not sum).
+/// Hard cap on how long boot waits for probes (seconds). DNS resolution
+/// hangs are NOT covered by ureq's request timeout, so the wait is bounded
+/// here instead: past the cap, unreported probes get an honest
+/// "timed out (not measured)" line and boot proceeds. Detached probe
+/// threads finish (or die) on their own; `process::exit` never waits.
+pub const PROBE_WAIT_CAP_SECS: u64 = 4;
+
+/// Probe all known providers IN PARALLEL with a BOUNDED wait — boot can
+/// never stall, however sick the network is.
 pub fn probe_all() -> Vec<ProviderProbe> {
     let names: Vec<&'static str> = crate::breaker::PROVIDERS.to_vec();
-    let n = names.len();
-    let mut handles = Vec::with_capacity(n);
-    for name in names {
-        handles.push(std::thread::spawn(move || probe_provider(name)));
+    let (tx, rx) = std::sync::mpsc::channel();
+    for name in names.clone() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let p = probe_provider(name);
+            let _ = tx.send(p);
+        });
     }
-    let mut out = Vec::with_capacity(n);
-    for h in handles {
-        match h.join() {
-            Ok(p) => out.push(p),
-            Err(_) => out.push(ProviderProbe {
-                name: "unknown",
+    drop(tx); // only the probe threads hold senders now
+    let deadline = Instant::now() + Duration::from_secs(PROBE_WAIT_CAP_SECS);
+    let mut got: Vec<ProviderProbe> = Vec::with_capacity(names.len());
+    for _ in 0..names.len() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(remaining) {
+            Ok(p) => got.push(p),
+            Err(_) => break, // cap reached — the rest get honest timeouts
+        }
+    }
+    // Stable order + honest fill for anything that didn't report in time.
+    let mut out = Vec::with_capacity(names.len());
+    for name in names {
+        match got.iter().find(|p| p.name == name) {
+            Some(p) => out.push(p.clone()),
+            None => out.push(ProviderProbe {
+                name,
                 ok: false,
                 latency_ms: 0,
-                detail: "probe thread panicked".into(),
+                detail: format!(
+                    "timed out ({}s boot cap — network/DNS slow; NOT measured)",
+                    PROBE_WAIT_CAP_SECS
+                ),
             }),
         }
     }
