@@ -353,6 +353,13 @@ fn provider_call(
     name: &'static str,
     work: impl FnOnce() -> Result<Vec<SearchResult>, String>,
 ) -> Result<Vec<SearchResult>, String> {
+    // Opt-in rate limiter (NEEL_RATE_LIMIT_PER_MIN): self-imposed pacing
+    // BEFORE the breaker check; honest error when the bucket stays empty.
+    if let Err(e) = crate::ratelimit::acquire() {
+        crate::provstats::record(name, false, false, 0, Some(&e));
+        crate::netlogs::warning(&e);
+        return Err(e);
+    }
     if !crate::breaker::allow(name) {
         let err = crate::breaker::paused_error(name);
         crate::provstats::record(name, false, false, 0, Some(&err));

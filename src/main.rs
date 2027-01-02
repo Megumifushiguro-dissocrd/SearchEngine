@@ -47,7 +47,9 @@ fn print_help() {
             neel-search stats                   this process's /stats as JSON\n  \
             neel-search clear-cache             wipe the persistent disk cache\n  \
             neel-search watch \"query\" [--interval S --times N] [--json]   poll + diff results over time\n  \
-            neel-search rules                        the rule-code table (1299 = working)\n\n\
+            neel-search rules                        the rule-code table (1299 = working)\n  \
+            neel-search profile \"query\"                per-query timing + provider-call breakdown\n  \
+            neel-search export history|cache [--format json|csv|md] [--limit N] [--grep PAT]\n\n\
          FLAGS:\n  \
            --deep N        deep-fetch N result pages (max 10)\n  \
            -h, --help      show this help\n  \
@@ -62,7 +64,8 @@ fn print_help() {
             NEEL_DISK_CACHE (0=off), NEEL_DISK_CACHE_MB (16), NEEL_DISK_CACHE_PATH,\n  \
             NEEL_HISTORY (0=off), NEEL_HISTORY_MAX (500), NEEL_HISTORY_PATH,\n  \
             NEEL_CACHE_MAX_ENTRIES (512), NEEL_CB_THRESHOLD (3), NEEL_CB_COOLDOWN_SECS (30),\n  \
-            NEEL_COLOR (auto|always|never), NO_COLOR, NEEL_LOW_MEM_PCT (10)",
+            NEEL_COLOR (auto|always|never), NO_COLOR, NEEL_LOW_MEM_PCT (10),\n  \
+            NEEL_GATEWAY_PROBE (0=off boot probes), NEEL_RATE_LIMIT_PER_MIN (0/unset=off)",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -363,6 +366,64 @@ fn cli_mode(args: Vec<String>) {
         "rules" => {
             words.remove(0);
             cli_rules();
+        }
+        "profile" => {
+            words.remove(0);
+            let query = words.join(" ").trim().to_string();
+            if query.is_empty() {
+                eprintln!("usage: neel-search profile <query...>");
+                std::process::exit(2);
+            }
+            match neel_search::profile::profile_query(&query) {
+                Ok(v) => println!("{}", serde_json::to_string_pretty(&v).unwrap()),
+                Err(e) => {
+                    eprintln!("{}", neel_search::term::err(&format!("error: {e}")));
+                    std::process::exit(1);
+                }
+            }
+        }
+        "export" => {
+            words.remove(0);
+            let kind = words.first().cloned().unwrap_or_default();
+            let mut format = "json".to_string();
+            let mut limit: usize = 100;
+            let mut grep: Option<String> = None;
+            let mut i = 1;
+            while i < words.len() {
+                match words[i].as_str() {
+                    "--format" => {
+                        format = words.get(i + 1).cloned().unwrap_or_default();
+                        i += 2;
+                    }
+                    "--limit" => {
+                        limit = words.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(100);
+                        i += 2;
+                    }
+                    "--grep" => {
+                        grep = words.get(i + 1).cloned();
+                        i += 2;
+                    }
+                    other => {
+                        eprintln!("unknown export option: {other}");
+                        std::process::exit(2);
+                    }
+                }
+            }
+            let result = match kind.as_str() {
+                "history" => neel_search::export::export_history(&format, limit, grep.as_deref()),
+                "cache" => neel_search::export::export_cache(&format),
+                _ => {
+                    eprintln!("usage: neel-search export history|cache [--format json|csv|md] [--limit N] [--grep PAT]");
+                    std::process::exit(2);
+                }
+            };
+            match result {
+                Ok(text) => print!("{text}"),
+                Err(e) => {
+                    eprintln!("{}", neel_search::term::err(&format!("error: {e}")));
+                    std::process::exit(1);
+                }
+            }
         }
         "stats" => {
             words.remove(0);
@@ -852,12 +913,13 @@ fn server_mode() {
         neel_search::breaker::threshold(),
         neel_search::breaker::cooldown_secs()
     );
-    for line in neel_search::gateway::boot_lines(
+    for line in neel_search::gateway::boot_lines_colored(
         env!("CARGO_PKG_VERSION"),
         &probes,
         &cache_note,
         &breaker_note,
         &addr,
+        neel_search::term::color_enabled(),
     ) {
         println!("{line}");
     }

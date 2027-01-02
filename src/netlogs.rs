@@ -167,13 +167,15 @@ pub fn emit(level: Level, tag: &str, message: &str) {
 }
 
 // ---- Spec event helpers (real events only) --------------------------------
+// Colours come from the LEVEL (Info=blue, Warn=yellow, Error=red — see
+// emit()); no emoji symbols, per the terminal contract.
 
-/// 🟦 Gateway is up and serving.
+/// Gateway is up and serving (BLUE).
 pub fn gateway_connected(web: &str) {
     emit(Level::Info, "[Net Gateway]", &format!("Connected to {web}"));
 }
 
-/// 🔴 Bind failed — the port is already in use.
+/// Bind failed — the port is already in use (RED).
 pub fn gateway_port_taken(port: u16) {
     emit(
         Level::Error,
@@ -182,22 +184,22 @@ pub fn gateway_port_taken(port: u16) {
     );
 }
 
-/// [Neel] Shard ID line.
+/// [Neel] Shard ID line (BLUE).
 pub fn shard_id(shard: &str) {
     emit(Level::Info, "[Neel]", &format!("Shard ID: {shard}"));
 }
 
-/// [WARNING] — something noteworthy but working.
+/// [WARNING] — something noteworthy but working (YELLOW).
 pub fn warning(msg: &str) {
     emit(Level::Warn, "[WARNING]", msg);
 }
 
-/// [ALERT] — a real failure the operator must see.
+/// [ALERT] — a real failure the operator must see (RED).
 pub fn alert(msg: &str) {
     emit(Level::Error, "[ALERT]", msg);
 }
 
-/// 🟢 A request arrived (name + description = who/what).
+/// A request arrived (BLUE) — name + description = who/what.
 pub fn request(name: &str, description: &str) {
     emit(
         Level::Info,
@@ -206,7 +208,7 @@ pub fn request(name: &str, description: &str) {
     );
 }
 
-/// 🟡 A query is being fetched from the providers.
+/// A query is being fetched from the providers (BLUE).
 pub fn fetching(query: &str) {
     emit(Level::Info, "[Fetching]", query);
 }

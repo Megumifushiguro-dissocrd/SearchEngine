@@ -121,8 +121,87 @@ fn pad_name(name: &str) -> String {
     s
 }
 
-/// Pure: the full boot sequence as lines. Every probe becomes one honest
-/// line; failed probes print FAILED + the reason and note the retry path.
+/// The full boot sequence as (line, color) pairs — colours per the terminal
+/// contract (BLUE fine / YELLOW caution / RED error), NO emoji symbols.
+/// `colored` wraps each line in ANSI when true (term.rs controls on/off).
+pub fn boot_lines_colored(
+    version: &str,
+    probes: &[ProviderProbe],
+    cache_note: &str,
+    breaker_note: &str,
+    addr: &str,
+    colored: bool,
+) -> Vec<String> {
+    let paint = |color: &str, text: String| crate::term::paint(colored, color, &text);
+    let blue = crate::term::BLUE;
+    let yellow = crate::term::YELLOW;
+    let red = crate::term::RED;
+    let mut lines = vec![
+        paint(
+            blue,
+            "[Net Gateway] ─────────────────────────────────────────────".into(),
+        ),
+        paint(
+            blue,
+            format!("[Net Gateway] NeelSearchEngine Gateway v{version} starting..."),
+        ),
+        paint(
+            blue,
+            "[Net Gateway] Connecting to search providers...".into(),
+        ),
+    ];
+    if probes.is_empty() {
+        lines.push(paint(
+            yellow,
+            "[Net Gateway] Provider probes skipped (NEEL_GATEWAY_PROBE=0) — \
+             providers will be tried on the first real search"
+                .into(),
+        ));
+    }
+    for p in probes {
+        if p.ok {
+            lines.push(paint(
+                blue,
+                format!(
+                    "[Net Gateway]   {} connected ({}ms) — {}",
+                    pad_name(p.name),
+                    p.latency_ms,
+                    p.detail
+                ),
+            ));
+        } else {
+            lines.push(paint(
+                red,
+                format!(
+                    "[Net Gateway]   {} FAILED ({}ms) — {} (retried on first search)",
+                    pad_name(p.name),
+                    p.latency_ms,
+                    p.detail
+                ),
+            ));
+        }
+    }
+    lines.push(paint(
+        blue,
+        "[Net Gateway] Shard routes ready: /{shard_id}/search/v1?q=... and /{shard_id}".into(),
+    ));
+    lines.push(paint(blue, format!("[Net Gateway] Cache: {cache_note}")));
+    lines.push(paint(
+        blue,
+        format!("[Net Gateway] Breakers: {breaker_note}"),
+    ));
+    lines.push(paint(
+        blue,
+        format!("[Net Gateway] Listening on http://{addr}"),
+    ));
+    lines.push(paint(
+        blue,
+        "[Net Gateway] ------ Gateway is ready ------".into(),
+    ));
+    lines
+}
+
+/// Pure text form (colored=false) — the same lines without ANSI codes.
 pub fn boot_lines(
     version: &str,
     probes: &[ProviderProbe],
@@ -130,43 +209,7 @@ pub fn boot_lines(
     breaker_note: &str,
     addr: &str,
 ) -> Vec<String> {
-    let mut lines = vec![
-        "🟦 [Net Gateway] ─────────────────────────────────────────────".into(),
-        format!("🟦 [Net Gateway] NeelSearchEngine Gateway v{version} starting..."),
-        "🟦 [Net Gateway] Connecting to search providers...".into(),
-    ];
-    if probes.is_empty() {
-        lines.push(
-            "🟡 [Net Gateway] Provider probes skipped (NEEL_GATEWAY_PROBE=0) — \
-             providers will be tried on the first real search"
-                .into(),
-        );
-    }
-    for p in probes {
-        if p.ok {
-            lines.push(format!(
-                "🟦 [Net Gateway]   {} connected ({}ms) — {}",
-                pad_name(p.name),
-                p.latency_ms,
-                p.detail
-            ));
-        } else {
-            lines.push(format!(
-                "🔴 [Net Gateway]   {} FAILED ({}ms) — {} (retried on first search)",
-                pad_name(p.name),
-                p.latency_ms,
-                p.detail
-            ));
-        }
-    }
-    lines.push(
-        "🟦 [Net Gateway] Shard routes ready: /{shard_id}/search/v1?q=... and /{shard_id}".into(),
-    );
-    lines.push(format!("🟦 [Net Gateway] Cache: {cache_note}"));
-    lines.push(format!("🟦 [Net Gateway] Breakers: {breaker_note}"));
-    lines.push(format!("🟦 [Net Gateway] Listening on http://{addr}"));
-    lines.push("🟦 [Net Gateway] ------ Gateway is ready ------".into());
-    lines
+    boot_lines_colored(version, probes, cache_note, breaker_note, addr, false)
 }
 
 #[cfg(test)]
@@ -227,6 +270,36 @@ mod tests {
         let joined = lines.join("\n");
         assert!(joined.contains("probes skipped"), "must admit skipping");
         assert!(!joined.contains("connected ("), "no fabricated connects");
+    }
+
+    #[test]
+    fn colored_mode_uses_ansi_not_emoji() {
+        let probes = vec![
+            probe("bing-rss", true, 100),
+            probe("wikipedia", false, 3000),
+        ];
+        let colored = boot_lines_colored("0.4.0", &probes, "c", "b", "addr", true);
+        let joined = colored.join("\n");
+        assert!(joined.contains("\x1b[1;34m"), "blue ANSI present");
+        assert!(
+            joined.contains("\x1b[1;31m"),
+            "red ANSI for the FAILED probe"
+        );
+        assert!(
+            !joined.contains('🟦') && !joined.contains('🔴') && !joined.contains('🟡'),
+            "no emoji symbols"
+        );
+        // Plain mode is the same text without ANSI.
+        let plain = boot_lines("0.4.0", &probes, "c", "b", "addr");
+        for (c, p) in colored.iter().zip(plain.iter()) {
+            assert_eq!(
+                c.replace("\x1b[1;34m", "")
+                    .replace("\x1b[1;31m", "")
+                    .replace("\x1b[1;33m", "")
+                    .replace("\x1b[0m", ""),
+                *p
+            );
+        }
     }
 
     #[test]
