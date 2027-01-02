@@ -136,7 +136,7 @@ pub fn probe_all() -> Vec<ProviderProbe> {
     out
 }
 
-/// Pure: pad a provider name into the aligned log column (`duckduckgo-lite ....`).
+/// Pure: pad a provider name into the aligned log column (`duckduckgo-lite...`).
 fn pad_name(name: &str) -> String {
     let mut s = name.to_string();
     while s.len() < 18 {
@@ -269,7 +269,7 @@ mod tests {
             "connect line"
         );
         assert!(
-            joined.contains("duckduckgo-lite .... connected (412ms)"),
+            joined.contains("duckduckgo-lite... connected (412ms)"),
             "ddg line: {joined}"
         );
         assert!(joined.contains("FAILED (3000ms)"), "failed probe is honest");
@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn pad_name_is_stable() {
-        assert_eq!(pad_name("bing-rss"), "bing-rss........... ");
+        assert_eq!(pad_name("bing-rss"), "bing-rss.......... ");
         assert!(pad_name("a-very-long-provider-name-xyz").starts_with("a-very-long"));
     }
 

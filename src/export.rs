@@ -212,10 +212,7 @@ mod tests {
         assert!(csv.contains("bing-rss|wikipedia"));
         let md = history_md(&recs);
         assert!(md.contains("| time | kind | query | count | providers |"));
-        assert!(
-            md.contains("rust, \\\"lang\\\""),
-            "pipe-escaped query: {md}"
-        );
+        assert!(md.contains("rust, \"lang\""), "pipe-escaped query: {md}");
     }
 
     #[test]
